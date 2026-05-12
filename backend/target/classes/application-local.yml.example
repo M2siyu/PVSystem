@@ -1,0 +1,16 @@
+# 复制为 application-local.yml（与 application.yml 同目录）
+# Windows 下若 IDE 启动后端报「找不到 ffmpeg」，在此填写 ffprobe/ffmpeg 的绝对路径。
+# 路径可用 PowerShell 查看：(Get-Command ffmpeg).Source
+#
+# pv:
+#   video:
+#     ffmpeg-path: C:/Program Files/ffmpeg/bin/ffmpeg.exe
+#     ffprobe-path: C:/Program Files/ffmpeg/bin/ffprobe.exe
+#     # 接入 RTSP/国标/HTTP-FLV 后 FFmpeg 推至 SRS/ZLM RTMP，即可在同一播放地址获得 HLS + HTTP-FLV + WebRTC
+#     media-server:
+#       enabled: true
+#       rtmp-publish-url: rtmp://127.0.0.1:1935/live
+#       http-play-base-url: http://127.0.0.1:8080
+#       app-name: live
+#       stream-name-prefix: pv_dev_
+#       webrtc-host: ""

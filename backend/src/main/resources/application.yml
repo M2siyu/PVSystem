@@ -1,0 +1,124 @@
+server:
+  port: 8080
+  # REST 统一为 /api/v1/**（控制器前缀）；WebSocket 为 /ws/**，与 SRS 一致。
+  # 生产启用 HTTPS 时在此配置 ssl，并将 pv.video.public-base-url 改为 https://...
+
+spring:
+  application:
+    name: pv-system
+  # 可选加载本机覆盖配置（如 Windows 下 FFmpeg 绝对路径），文件见 application-local.yml.example
+  config:
+    import: optional:classpath:application-local.yml
+
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:pvsystem;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false
+    username: sa
+    password:
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+    database-platform: org.hibernate.dialect.H2Dialect
+
+  redis:
+    host: localhost
+    port: 6379
+    password:
+    database: 0
+    lettuce:
+      pool:
+        max-active: 20
+        max-idle: 10
+        min-idle: 5
+
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
+
+logging:
+  level:
+    root: INFO
+    com.pvsystem: DEBUG
+  file:
+    name: logs/pv-system.log
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+pv:
+  monitor:
+    # 设备心跳 RTSP 探测与告警评估周期（毫秒）
+    heartbeat-fixed-delay-ms: 30000
+  demo:
+    calibration-dir: ${user.home}/pv-system/calibration
+    gpu-acceleration-enabled: true
+    honor-gpu-env-override: true
+    # RX-FR1.2：启动时从磁盘重读标定文件并校验；失败则告警并回退库内 normalized 快照
+    distortion-startup-revalidate: true
+    # RX-FR1.2：FFmpeg remap 前对主输入尝试 CUDA 硬解（需环境支持，默认关）
+    distortion-ffmpeg-hwaccel: false
+    # 插入一条融合故障降级演示告警（管理员可见）；不需要时在 application-local.yml 覆盖为 false
+    fusion-degradation-demo-alarm-seed: true
+  system:
+    version: V2.0
+    name: 全景视频系统
+  video:
+    default-resolution: 3840x2160
+    default-framerate: 25
+    default-bitrate: 8192
+    # 实体摄像机 RTSP：优先环境变量 PV_FFMPEG_PATH / PV_FFPROBE_PATH，其次 application-local.yml 绝对路径，最后依赖 PATH 中的 ffmpeg/ffprobe
+    ffmpeg-path: ${PV_FFMPEG_PATH:ffmpeg}
+    ffprobe-path: ${PV_FFPROBE_PATH:ffprobe}
+    hls-output-dir: ${user.home}/pv-system/hls
+    public-base-url: http://localhost:8080
+    panorama-stream-id: panorama
+    rtsp-timeout-ms: 15000
+    transcode-to-h264: false
+    hls-time-seconds: 2
+    hls-list-size: 8
+    # 全景分发：多节点负载均衡、ABR、会话订阅（Demo 逻辑节点；生产对接 SRS/ZLM/Nginx）
+    distribution:
+      # false：须由「视频流分发」页左侧手动启动，与三路对外输出流程一致
+      auto-start: false
+      node-count: 3
+      max-connections-per-node: 500
+      abr-min-kbps: 2000
+      abr-max-kbps: 8192
+      # ABR：根据上一周期估算出口带宽相对参照带宽的占用率自动升降输出码率（与 StreamDistributionOrchestrator.tickBandwidthModel 一致）
+      abr-reference-network-mbps: 100
+      abr-congestion-utilization: 0.78
+      abr-recovery-utilization: 0.42
+      abr-adjust-up-step-kbps: 256
+      abr-adjust-down-step-kbps: 512
+      default-fixed-kbps: 6144
+      bandwidth-overhead-factor: 1.08
+      node-public-base-urls: []
+      metrics-interval-ms: 2000
+    # 启用后：预览将源流 FFmpeg 转推到 RTMP，由 SRS/ZLM 等提供 HLS、HTTP-FLV、WebRTC（需自行部署流媒体服务）
+    media-server:
+      enabled: false
+      rtmp-publish-url: rtmp://127.0.0.1:1935/live
+      http-play-base-url: http://127.0.0.1:8080
+      app-name: live
+      stream-name-prefix: pv_dev_
+      webrtc-host: ""
+  fusion:
+    coordinate-precision: 5
+  # 管理服务 REST：外部系统调用 POST /api/v1/mgmt/fusion/plan/switch 时在请求头携带 X-PV-Mgmt-Token
+  management:
+    api-token: ${PV_MGMT_TOKEN:pv-demo-mgmt-token}
+  jwt:
+    secret: pv-system-jwt-secret-key-2026
+    expiration: 86400000
