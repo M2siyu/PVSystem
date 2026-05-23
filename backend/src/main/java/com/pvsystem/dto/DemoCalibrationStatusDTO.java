@@ -7,7 +7,7 @@ import java.util.Map;
 
 /**
  * RX-FR1.2 畸变校正页状态：标定文件与内参展示。
- * 是否做几何校正由「是否已上传并通过校验的标定」与预览接口参数共同决定（见预览 disableDistortionRemap）。
+ * 是否做几何校正由「设备是否已绑定并通过校验的标定」与预览接口参数共同决定（见预览 disableDistortionRemap）。
  */
 @Data
 public class DemoCalibrationStatusDTO {

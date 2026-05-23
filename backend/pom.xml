@@ -103,6 +103,13 @@
             <version>2.10.1</version>
         </dependency>
 
+        <!-- 本机 CPU/内存/网络等资源采样（设备监控页） -->
+        <dependency>
+            <groupId>com.github.oshi</groupId>
+            <artifactId>oshi-core</artifactId>
+            <version>6.4.13</version>
+        </dependency>
+
         <!-- SnakeYAML for YAML config -->
         <dependency>
             <groupId>org.yaml</groupId>
@@ -126,6 +133,14 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <excludes>
+                    <exclude>application-local.yml</exclude>
+                </excludes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

@@ -17,12 +17,6 @@ public class PreviewSessionDTO {
      */
     private String hlsUrl;
 
-    /** 媒体服务器 HTTP-FLV（启用 {@code pv.video.media-server} 且 RTMP 转发成功时有效）。 */
-    private String httpFlvUrl;
-
-    /** 媒体服务器 WebRTC 播放 URL（SRS 等）。 */
-    private String webrtcPlayUrl;
-
     private String pid;
 
     /** 是否因部分摄像机故障而自动降级（使用方案内其余健康源参与拼接） */
@@ -30,4 +24,13 @@ public class PreviewSessionDTO {
 
     /** 降级说明：剔除的设备与当前参与拼接的设备 */
     private String degradedFusionSummary;
+
+    /** 本次拼接已启用 RX-FR1.2 remap 的设备 ID */
+    private java.util.List<Long> distortionRemapDeviceIds;
+
+    /** 本次拼接未应用 remap（无有效标定）的设备 ID */
+    private java.util.List<Long> distortionPassthroughDeviceIds;
+
+    /** 畸变校正应用情况说明 */
+    private String distortionRemapSummary;
 }

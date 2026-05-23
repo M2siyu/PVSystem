@@ -1,15 +1,21 @@
 package com.pvsystem.service.impl;
 
+import com.pvsystem.config.PvVideoProperties;
+import com.pvsystem.dto.FusionStitchByPlanDTO;
+import com.pvsystem.dto.FusionStitchHorizonTuning;
 import com.pvsystem.dto.PreviewSessionDTO;
 import com.pvsystem.dto.VideoProbeResult;
 import com.pvsystem.entity.AlarmEvent;
 import com.pvsystem.entity.FusionPlan;
 import com.pvsystem.entity.VideoDevice;
 import com.pvsystem.service.AnnotationAlarmService;
+import com.pvsystem.service.CameraCalibrationReadinessService;
 import com.pvsystem.service.FusionPlanService;
 import com.pvsystem.service.FusionStitchPlanService;
 import com.pvsystem.service.FusionStitchPreviewService;
 import com.pvsystem.service.RtspPreviewService;
+import com.pvsystem.service.VideoStreamService;
+import com.pvsystem.dto.StreamDistributionStartDTO;
 import com.pvsystem.service.VideoDeviceService;
 import org.springframework.stereotype.Service;
 
@@ -28,24 +34,41 @@ public class FusionStitchPlanServiceImpl implements FusionStitchPlanService {
     private final RtspPreviewService rtspPreviewService;
     private final FusionStitchPreviewService fusionStitchPreviewService;
     private final AnnotationAlarmService annotationAlarmService;
+    private final CameraCalibrationReadinessService calibrationReadinessService;
+    private final PvVideoProperties pvVideoProperties;
+    private final VideoStreamService videoStreamService;
 
     public FusionStitchPlanServiceImpl(FusionPlanService fusionPlanService,
                                        VideoDeviceService videoDeviceService,
                                        RtspPreviewService rtspPreviewService,
                                        FusionStitchPreviewService fusionStitchPreviewService,
-                                       AnnotationAlarmService annotationAlarmService) {
+                                       AnnotationAlarmService annotationAlarmService,
+                                       CameraCalibrationReadinessService calibrationReadinessService,
+                                       PvVideoProperties pvVideoProperties,
+                                       VideoStreamService videoStreamService) {
         this.fusionPlanService = fusionPlanService;
         this.videoDeviceService = videoDeviceService;
         this.rtspPreviewService = rtspPreviewService;
         this.fusionStitchPreviewService = fusionStitchPreviewService;
         this.annotationAlarmService = annotationAlarmService;
+        this.calibrationReadinessService = calibrationReadinessService;
+        this.pvVideoProperties = pvVideoProperties;
+        this.videoStreamService = videoStreamService;
     }
 
     @Override
-    public PreviewSessionDTO startStitchByPlanId(Long planId) {
+    public PreviewSessionDTO startStitchByPlan(FusionStitchByPlanDTO body) {
+        if (body == null || body.getPlanId() == null) {
+            throw new IllegalArgumentException("planId 不能为空");
+        }
+        Long planId = body.getPlanId();
+        FusionStitchHorizonTuning tuning = FusionStitchHorizonTuning.merge(body, pvVideoProperties);
         FusionPlan plan = fusionPlanService.getFusionPlanById(planId);
         if (plan == null) {
             throw new IllegalArgumentException("融合方案不存在");
+        }
+        if (!fusionPlanService.isPlanAvailableForFusion(plan)) {
+            throw new IllegalArgumentException("该融合方案未生效或已禁用，请先在「融合方案切换」中执行生效");
         }
         List<Long> cameraIds;
         try {
@@ -91,7 +114,9 @@ public class FusionStitchPlanServiceImpl implements FusionStitchPlanService {
                     + (faultLines.isEmpty() ? "" : " 详情：" + String.join("；", faultLines)));
         }
 
-        PreviewSessionDTO session = fusionStitchPreviewService.startFusionStitch(plan, healthyOrdered);
+        calibrationReadinessService.assertDevicesReadyForFusionStitch(plan, healthyOrdered);
+
+        PreviewSessionDTO session = fusionStitchPreviewService.startFusionStitch(plan, healthyOrdered, tuning);
 
         List<Long> usedIds = healthyOrdered.stream().map(VideoDevice::getId).collect(Collectors.toList());
         boolean prefixMatch = usedIds.size() <= cameraIds.size();
@@ -131,12 +156,31 @@ public class FusionStitchPlanServiceImpl implements FusionStitchPlanService {
             session.setDegradedFusion(false);
             session.setDegradedFusionSummary(null);
         }
+        StreamDistributionStartDTO dist = new StreamDistributionStartDTO();
+        dist.setFusionPlanId(planId);
+        videoStreamService.startDistributionService(dist);
         return session;
     }
 
     @Override
     public void stopFusionStitch() {
         fusionStitchPreviewService.stopFusionStitch();
+        videoStreamService.onFusionStitchStopped(null);
+    }
+
+    @Override
+    public void stopFusionStitch(Long planId) {
+        if (planId == null) {
+            stopFusionStitch();
+            return;
+        }
+        fusionStitchPreviewService.stopFusionStitch(planId);
+        videoStreamService.onFusionStitchStopped(planId);
+    }
+
+    @Override
+    public PreviewSessionDTO getFusionStitchStatus(Long planId) {
+        return fusionStitchPreviewService.getFusionStitchStatus(planId);
     }
 
     private static String deviceLabel(VideoDevice d) {

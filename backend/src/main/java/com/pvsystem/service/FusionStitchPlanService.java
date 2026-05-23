@@ -1,5 +1,6 @@
 package com.pvsystem.service;
 
+import com.pvsystem.dto.FusionStitchByPlanDTO;
 import com.pvsystem.dto.PreviewSessionDTO;
 
 /**
@@ -7,7 +8,13 @@ import com.pvsystem.dto.PreviewSessionDTO;
  */
 public interface FusionStitchPlanService {
 
-    PreviewSessionDTO startStitchByPlanId(Long planId);
+    PreviewSessionDTO startStitchByPlan(FusionStitchByPlanDTO body);
 
     void stopFusionStitch();
+
+    /** 仅停止指定方案的融合拼接，其它方案会话不受影响。 */
+    void stopFusionStitch(Long planId);
+
+    /** 当前方案是否仍有 FFmpeg 融合会话在跑（供前端保活轮询）。 */
+    PreviewSessionDTO getFusionStitchStatus(Long planId);
 }

@@ -6,4 +6,6 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface VideoDeviceRepository extends JpaRepository<VideoDevice, Long> {
+
+    boolean existsByRemark(String remark);
 }

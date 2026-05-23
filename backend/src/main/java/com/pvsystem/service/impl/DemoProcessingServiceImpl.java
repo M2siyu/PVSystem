@@ -11,6 +11,7 @@ import com.pvsystem.repository.CameraCalibrationRepository;
 import com.pvsystem.repository.VideoDeviceRepository;
 import com.pvsystem.service.AnnotationAlarmService;
 import com.pvsystem.service.CalibrationParameterValidationService;
+import com.pvsystem.service.CameraCalibrationDiskRevalidationService;
 import com.pvsystem.service.DemoProcessingService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,10 +26,14 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class DemoProcessingServiceImpl implements DemoProcessingService {
@@ -41,6 +46,7 @@ public class DemoProcessingServiceImpl implements DemoProcessingService {
     private final VideoDeviceRepository videoDeviceRepository;
     private final CalibrationParameterValidationService calibrationValidator;
     private final AnnotationAlarmService annotationAlarmService;
+    private final CameraCalibrationDiskRevalidationService diskRevalidationService;
     private final ObjectMapper objectMapper;
 
     public DemoProcessingServiceImpl(PvDemoProperties demoProperties,
@@ -48,12 +54,14 @@ public class DemoProcessingServiceImpl implements DemoProcessingService {
                                      VideoDeviceRepository videoDeviceRepository,
                                      CalibrationParameterValidationService calibrationValidator,
                                      AnnotationAlarmService annotationAlarmService,
+                                     CameraCalibrationDiskRevalidationService diskRevalidationService,
                                      ObjectMapper objectMapper) {
         this.demoProperties = demoProperties;
         this.calibrationRepository = calibrationRepository;
         this.videoDeviceRepository = videoDeviceRepository;
         this.calibrationValidator = calibrationValidator;
         this.annotationAlarmService = annotationAlarmService;
+        this.diskRevalidationService = diskRevalidationService;
         this.objectMapper = objectMapper;
     }
 
@@ -124,7 +132,7 @@ public class DemoProcessingServiceImpl implements DemoProcessingService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public DemoCalibrationStatusDTO getCalibrationStatus(long deviceId) {
         DemoCalibrationStatusDTO dto = new DemoCalibrationStatusDTO();
         dto.setDeviceId(deviceId);
@@ -135,11 +143,11 @@ public class DemoProcessingServiceImpl implements DemoProcessingService {
             dto.setGeometricCorrectionActive(false);
             dto.setIntrinsicParameters(Collections.emptyMap());
             dto.setIntrinsicSnapshotValidationOk(null);
-            dto.setIntrinsicSnapshotValidationMessage("未上传标定文件");
+            dto.setIntrinsicSnapshotValidationMessage("未绑定标定参数文件");
             return dto;
         }
 
-        CameraCalibration c = opt.get();
+        CameraCalibration c = diskRevalidationService.revalidateFromDisk(opt.get());
         dto.setFileName(c.getFileName());
         dto.setSizeBytes(c.getSizeBytes());
         dto.setUploadedAt(c.getUploadedAt());
@@ -197,5 +205,48 @@ public class DemoProcessingServiceImpl implements DemoProcessingService {
             }
         }
         return out;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Long> listBoundCalibrationDeviceIds() {
+        return calibrationRepository.findAll().stream()
+                .filter(CameraCalibration::isValidationOk)
+                .map(CameraCalibration::getDeviceId)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public void unbindCalibration(long deviceId) {
+        if (!videoDeviceRepository.existsById(deviceId)) {
+            throw new IllegalArgumentException("设备不存在: " + deviceId);
+        }
+        Optional<CameraCalibration> opt = calibrationRepository.findByDeviceId(deviceId);
+        if (opt.isEmpty()) {
+            deleteDeviceCalibrationDir(deviceId);
+            return;
+        }
+        calibrationRepository.delete(opt.get());
+        deleteDeviceCalibrationDir(deviceId);
+        log.info("[RX-FR1.2][deviceId={}] 标定参数已解除与设备的绑定", deviceId);
+    }
+
+    private void deleteDeviceCalibrationDir(long deviceId) {
+        Path dir = Paths.get(demoProperties.getCalibrationDir(), "device-" + deviceId);
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException e) {
+                    log.warn("[RX-FR1.2][deviceId={}] 删除标定文件失败: {}", deviceId, p, e);
+                }
+            });
+        } catch (IOException e) {
+            log.warn("[RX-FR1.2][deviceId={}] 清理标定目录失败: {}", deviceId, e.toString());
+        }
     }
 }

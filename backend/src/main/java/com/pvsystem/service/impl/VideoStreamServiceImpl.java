@@ -1,13 +1,11 @@
 package com.pvsystem.service.impl;
 
-import com.pvsystem.dto.FusionPanoramaSessionDTO;
 import com.pvsystem.dto.StreamBitrateConfigDTO;
 import com.pvsystem.dto.StreamDistributionStartDTO;
 import com.pvsystem.service.StreamDistributionOrchestrator;
 import com.pvsystem.service.VideoStreamService;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -28,8 +26,8 @@ public class VideoStreamServiceImpl implements VideoStreamService {
     }
 
     @Override
-    public boolean stopDistributionService() {
-        return orchestrator.stopDistributionPipeline();
+    public void onFusionStitchStopped(Long fusionPlanId) {
+        orchestrator.onFusionStitchStopped(fusionPlanId);
     }
 
     @Override
@@ -60,11 +58,6 @@ public class VideoStreamServiceImpl implements VideoStreamService {
     @Override
     public String getBoundHlsStreamKey() {
         return orchestrator.getBoundHlsStreamKey();
-    }
-
-    @Override
-    public List<FusionPanoramaSessionDTO> listFusionPanoramaSessions() {
-        return orchestrator.listFusionPanoramaSessions();
     }
 
     @Override

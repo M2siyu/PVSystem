@@ -1,13 +1,5 @@
 <template>
   <div class="device-monitor">
-    <el-alert
-      title="RX-FR3.1 设备状态监控：管理员专属；定时心跳与告警评估周期可在「告警规则」中查看说明。"
-      type="info"
-      show-icon
-      :closable="false"
-      class="top-banner"
-    />
-
     <el-tabs v-model="activeTab" class="main-tabs">
       <el-tab-pane label="实时监控" name="live">
         <el-row :gutter="16" class="stat-row">
@@ -72,9 +64,9 @@
             <el-card shadow="never">
               <template #header>
                 <div class="card-header">
-                  <span>摄像机设备（与「视频采集与管理」同步）</span>
+                  <span>摄像机设备</span>
                   <div class="header-actions">
-                    <span class="hint">每 10 秒自动刷新 · 异常行标红</span>
+                    <span class="hint">设备列表 10 秒刷新 · 服务器资源 3 秒刷新</span>
                     <el-button size="small" @click="manualHeartbeat">立即心跳检测</el-button>
                   </div>
                 </div>
@@ -83,32 +75,36 @@
                 :data="deviceList"
                 stripe
                 v-loading="loading"
-                :row-class-name="deviceRowClass"
                 style="width: 100%"
               >
-                <el-table-column prop="deviceName" label="设备名称" min-width="120" />
-                <el-table-column prop="deviceType" label="类型" width="90" />
-                <el-table-column label="状态" width="100">
+                <el-table-column prop="deviceName" label="设备名称" min-width="140" />
+                <el-table-column label="设备状态" width="150">
                   <template #default="{ row }">
-                    <el-tag :type="statusTagType(row.status)" size="small">{{ row.status }}</el-tag>
+                    <span class="status-wrap">
+                      <span :class="['status-dot', statusDotClass(row.status)]" />
+                      <el-tag :class="['status-tag', statusTagClass(row.status)]" size="small">{{ row.status }}</el-tag>
+                    </span>
                   </template>
                 </el-table-column>
-                <el-table-column label="信号" width="130">
-                  <template #default="{ row }">
-                    <el-progress
-                      v-if="row.status !== '离线'"
-                      :percentage="Math.round(row.signalStrength || 0)"
-                      :color="signalColor(row.signalStrength)"
-                    />
-                    <span v-else>—</span>
-                  </template>
-                </el-table-column>
-                <el-table-column label="帧率(fps)" width="90">
+                <el-table-column prop="resolution" label="分辨率" width="120" />
+                <el-table-column label="帧率(fps)" width="100">
                   <template #default="{ row }">
                     {{ row.frameRate != null ? row.frameRate : '—' }}
                   </template>
                 </el-table-column>
-                <el-table-column prop="resolution" label="分辨率" width="120" />
+                <el-table-column label="信号强度" width="140">
+                  <template #default="{ row }">
+                    <template v-if="row.status !== '离线'">
+                      <el-progress
+                        :percentage="toSignalPct(row.signalStrength)"
+                        :format="formatSignalStrengthPct"
+                        :color="getSignalColor(row.signalStrength)"
+                      />
+                    </template>
+                    <span v-else>—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="deviceType" label="设备类型" width="100" />
                 <el-table-column label="健康度" width="120">
                   <template #default="{ row }">
                     <span>{{ row.healthScoreNumeric ?? '—' }}</span>
@@ -117,7 +113,7 @@
                 </el-table-column>
                 <el-table-column label="最近心跳" width="170">
                   <template #default="{ row }">
-                    {{ formatTime(row.lastHeartbeatAt) }}
+                    {{ formatHeartbeatTime(row.lastHeartbeatAt) }}
                   </template>
                 </el-table-column>
                 <el-table-column label="远程操作" width="120" fixed="right">
@@ -133,37 +129,41 @@
           <el-col :xs="24" :lg="8">
             <el-card shadow="never" class="server-card">
               <template #header>
-                <span>系统服务器资源（本机 JVM/OS 采样 + Demo 派生指标）</span>
+                <div class="card-header">
+                  <span>系统服务器资源（实时）</span>
+                  <span v-if="serverStatus.sampledAt" class="hint">更新 {{ formatSampledAt(serverStatus.sampledAt) }}</span>
+                </div>
               </template>
-              <div ref="serverChartRef" class="server-chart" />
               <div class="server-metrics">
                 <div class="metric-line">
-                  <span>CPU</span>
-                  <strong>{{ serverStatus.cpuUsage }}%</strong>
+                  <span>CPU 使用率</span>
+                  <strong>{{ formatPct(serverStatus.cpuUsage) }}</strong>
                 </div>
                 <div class="metric-line">
-                  <span>内存</span>
-                  <strong>{{ serverStatus.memoryUsage }}%</strong>
+                  <span>内存占用</span>
+                  <strong>{{ formatPct(serverStatus.memoryUsage) }}</strong>
                 </div>
                 <div class="metric-line">
                   <span>GPU 使用率</span>
-                  <strong>{{ serverStatus.gpuUsage }}%</strong>
+                  <strong>{{ gpuUsageLabel }}</strong>
                 </div>
                 <div class="metric-line">
-                  <span>GPU 负载</span>
-                  <strong>{{ serverStatus.gpuLoad }}%</strong>
+                  <span>GPU 显存占用</span>
+                  <strong>{{ gpuLoadLabel }}</strong>
                 </div>
                 <div class="metric-line">
-                  <span>网络带宽（估算）</span>
-                  <strong>{{ serverStatus.networkBandwidth }} Mbps</strong>
+                  <span>网络带宽</span>
+                  <strong>{{ formatMbps(serverStatus.networkBandwidth) }}</strong>
                 </div>
                 <div class="metric-line">
-                  <span>丢包率（估算）</span>
-                  <strong>{{ serverStatus.packetLossRate }}%</strong>
+                  <span>丢包率</span>
+                  <strong :class="{ 'loss-warn': (serverStatus.packetLossRate || 0) > 1 }">
+                    {{ formatPct(serverStatus.packetLossRate) }}
+                  </strong>
                 </div>
                 <div class="metric-line">
                   <span>磁盘占用</span>
-                  <strong>{{ serverStatus.diskUsage }}%</strong>
+                  <strong>{{ formatPct(serverStatus.diskUsage) }}</strong>
                 </div>
               </div>
             </el-card>
@@ -298,9 +298,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElNotification } from 'element-plus'
-import * as echarts from 'echarts'
 import {
   getMonitorSummary,
   getDeviceStatusList,
@@ -329,17 +328,18 @@ const summary = reactive({
   openAlarmCount: 0
 })
 const healthLabel = ref('—')
-const serverChartRef = ref(null)
-let serverChart = null
+const SERVER_POLL_MS = 3000
 
 const serverStatus = reactive({
   cpuUsage: 0,
   memoryUsage: 0,
   gpuUsage: 0,
   gpuLoad: 0,
+  gpuAvailable: false,
   diskUsage: 0,
   networkBandwidth: 0,
-  packetLossRate: 0
+  packetLossRate: 0,
+  sampledAt: null
 })
 
 const openAlarms = ref([])
@@ -366,24 +366,89 @@ const rebootLoading = ref(false)
 const rebootTarget = ref(null)
 
 let refreshTimer = null
+let serverPollTimer = null
 
-const statusTagType = (status) => {
-  if (status === '在线') return 'success'
-  if (status === '降级') return 'warning'
-  if (status === '离线') return 'danger'
-  return 'info'
+const gpuUsageLabel = computed(() => {
+  if (!serverStatus.gpuAvailable) return '未检测到 NVIDIA GPU'
+  return formatPct(serverStatus.gpuUsage)
+})
+
+const gpuLoadLabel = computed(() => {
+  if (!serverStatus.gpuAvailable) return '—'
+  return formatPct(serverStatus.gpuLoad)
+})
+
+const formatPct = (v) => {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '—'
+  return `${n.toFixed(1)}%`
 }
 
-const signalColor = (v) => {
-  const n = v || 0
-  if (n >= 70) return '#67c23a'
-  if (n >= 45) return '#e6a23c'
+const formatMbps = (v) => {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '—'
+  return `${n.toFixed(2)} Mbps`
+}
+
+const formatSampledAt = (t) => {
+  if (!t) return '—'
+  const d = new Date(String(t))
+  if (Number.isNaN(d.getTime())) return formatTime(t)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}
+
+const statusTagClass = (status) => {
+  if (status === '在线') return 'tag-online'
+  if (status === '降级') return 'tag-degrade'
+  return 'tag-offline'
+}
+
+const statusDotClass = (status) => {
+  if (status === '在线') return 'is-online'
+  if (status === '降级') return 'is-degrade'
+  return 'is-offline'
+}
+
+const getSignalColor = (strength) => {
+  const n = Number(strength)
+  const v = Number.isFinite(n) ? n : 0
+  if (v >= 80) return '#67c23a'
+  if (v >= 60) return '#e6a23c'
   return '#f56c6c'
 }
+
+/** 进度条用 0–100 数值；文案保留两位小数（与视频采集与管理一致） */
+const toSignalPct = (v) => {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return 0
+  return Math.min(100, Math.max(0, n))
+}
+
+const formatSignalStrengthPct = (pct) => `${Number(pct).toFixed(2)}%`
 
 const formatTime = (t) => {
   if (!t) return '—'
   return String(t).replace('T', ' ')
+}
+
+/** 最近心跳：2026/5/18 10:13:52 */
+const formatHeartbeatTime = (t) => {
+  if (!t) return '—'
+  const raw = String(t).trim()
+  const d = t instanceof Date ? t : new Date(raw.includes('T') ? raw : raw.replace(' ', 'T'))
+  if (Number.isNaN(d.getTime())) {
+    return formatTime(t)
+  }
+  const y = d.getFullYear()
+  const m = d.getMonth() + 1
+  const day = d.getDate()
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${y}/${m}/${day} ${hh}:${mm}:${ss}`
 }
 
 const alarmTypeLabel = (t) => {
@@ -397,13 +462,6 @@ const alarmTypeLabel = (t) => {
     SERVER_PACKET_LOSS_HIGH: '网络丢包偏高'
   }
   return map[t] || t
-}
-
-const deviceRowClass = ({ row }) => {
-  if (row.alertHighlight || row.status === '离线') {
-    return 'row-alert'
-  }
-  return ''
 }
 
 const loadSummary = async () => {
@@ -434,11 +492,6 @@ const loadServer = async () => {
   try {
     const res = await getServerResourceStatus()
     Object.assign(serverStatus, res.data || {})
-    if (serverChart) {
-      serverChart.setOption({
-        series: [{ data: [{ value: serverStatus.cpuUsage, name: 'CPU' }] }]
-      })
-    }
   } catch {
     /* ignore */
   }
@@ -601,71 +654,35 @@ const doExportRules = async () => {
   }
 }
 
-const initServerChart = () => {
-  if (!serverChartRef.value) return
-  serverChart = echarts.init(serverChartRef.value)
-  serverChart.setOption({
-    tooltip: { trigger: 'item' },
-    series: [
-      {
-        type: 'gauge',
-        startAngle: 180,
-        endAngle: 0,
-        min: 0,
-        max: 100,
-        splitNumber: 4,
-        axisLine: {
-          lineStyle: {
-            width: 18,
-            color: [
-              [0.35, '#67c23a'],
-              [0.75, '#e6a23c'],
-              [1, '#f56c6c']
-            ]
-          }
-        },
-        pointer: { width: 5 },
-        detail: { valueAnimation: true, formatter: '{value}%', color: '#e0e6ed' },
-        data: [{ value: 0, name: 'CPU' }]
-      }
-    ]
-  })
-}
-
 onMounted(async () => {
-  initServerChart()
   await loadRules()
   alarmPollCount = 0
   seenAlarmIds.value = new Set()
   await refreshAll()
   await loadLogs()
 
+  serverPollTimer = window.setInterval(loadServer, SERVER_POLL_MS)
+
   refreshTimer = window.setInterval(() => {
     loadSummary()
     loadDevices()
-    loadServer()
     loadHealth()
     loadAlarms()
     if (activeTab.value === 'alarm') {
       loadHistory()
     }
   }, 10000)
-
-  window.addEventListener('resize', () => serverChart?.resize())
 })
 
 onUnmounted(() => {
   if (refreshTimer != null) clearInterval(refreshTimer)
+  if (serverPollTimer != null) clearInterval(serverPollTimer)
 })
 </script>
 
 <style scoped>
 .device-monitor {
   padding: 0 4px 24px;
-}
-
-.top-banner {
-  margin-bottom: 12px;
 }
 
 .main-tabs :deep(.el-tabs__content) {
@@ -703,8 +720,8 @@ onUnmounted(() => {
 }
 
 .dot-degrade {
-  background: #e6a23c;
-  box-shadow: 0 0 8px #e6a23c;
+  background: #f0c000;
+  box-shadow: 0 0 8px #f0c000;
 }
 
 .dot-offline {
@@ -760,17 +777,63 @@ onUnmounted(() => {
   color: #909399;
 }
 
+.status-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.status-dot.is-online {
+  background: #67c23a;
+  box-shadow: 0 0 6px rgba(103, 194, 58, 0.8);
+}
+
+.status-dot.is-degrade {
+  background: #f0c000;
+  box-shadow: 0 0 6px rgba(240, 192, 0, 0.85);
+}
+
+.status-tag.tag-online {
+  background-color: #67c23a;
+  border-color: #67c23a;
+  color: #fff;
+}
+
+.status-tag.tag-degrade {
+  background-color: #f0c000;
+  border-color: #d4a800;
+  color: #1a1a1a;
+}
+
+.status-tag.tag-offline {
+  background-color: #f56c6c;
+  border-color: #f56c6c;
+  color: #fff;
+}
+
+.status-dot.is-offline {
+  background: #f56c6c;
+  box-shadow: 0 0 6px rgba(245, 108, 108, 0.65);
+}
+
 .sub-label {
   font-size: 12px;
   color: #909399;
 }
 
-.server-chart {
-  height: 200px;
+.loss-warn {
+  color: #f56c6c;
 }
 
 .server-metrics {
-  margin-top: 12px;
+  margin-top: 0;
 }
 
 .metric-line {
@@ -801,8 +864,4 @@ onUnmounted(() => {
   font-size: 13px;
 }
 
-:deep(.row-alert) > td {
-  background-color: rgba(245, 108, 108, 0.12) !important;
-  border-left: 3px solid #f56c6c;
-}
 </style>

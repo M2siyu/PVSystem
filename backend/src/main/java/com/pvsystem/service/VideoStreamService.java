@@ -1,10 +1,8 @@
 package com.pvsystem.service;
 
-import com.pvsystem.dto.FusionPanoramaSessionDTO;
 import com.pvsystem.dto.StreamBitrateConfigDTO;
 import com.pvsystem.dto.StreamDistributionStartDTO;
 
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -13,10 +11,11 @@ import java.util.Map;
  */
 public interface VideoStreamService {
 
-    /** 启动分发；请求体须含 {@code fusionPlanId}，且该方案下融合拼接须正在输出 HLS。 */
+    /** 内部启动分发管线（系统启动或融合拼接成功后自动绑定）。 */
     boolean startDistributionService(StreamDistributionStartDTO dto);
 
-    boolean stopDistributionService();
+    /** 融合拼接停止后：若当前绑定该方案则解绑或切换到其它仍在运行的全景。 */
+    void onFusionStitchStopped(Long fusionPlanId);
 
     Map<String, Object> getDistributionStatus();
 
@@ -32,9 +31,6 @@ public interface VideoStreamService {
 
     /** 当前分发绑定的 HLS 流目录名（如 fusion-plan-12），供全景 HLS 别名解析 */
     String getBoundHlsStreamKey();
-
-    /** 当前已成功出流、可供分发选择的融合全景会话列表 */
-    List<FusionPanoramaSessionDTO> listFusionPanoramaSessions();
 
     StreamBitrateConfigDTO getBitrateConfig();
 

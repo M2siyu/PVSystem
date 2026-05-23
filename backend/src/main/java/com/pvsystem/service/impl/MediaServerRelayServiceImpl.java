@@ -9,6 +9,8 @@ import com.pvsystem.service.DistortionGpuCapability;
 import com.pvsystem.service.DistortionRemapSupport;
 import com.pvsystem.service.MediaServerRelayService;
 import com.pvsystem.util.PlayUrlResolver;
+import com.pvsystem.util.RemoteHlsPlaylistAwait;
+import com.pvsystem.util.ZlmPlaybackUrls;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -16,8 +18,8 @@ import org.springframework.stereotype.Service;
 import javax.annotation.PreDestroy;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -58,42 +60,25 @@ public class MediaServerRelayServiceImpl implements MediaServerRelayService {
         return base + "/" + streamName(deviceId);
     }
 
-    private String resolveWebrtcHost() {
-        PvVideoProperties.MediaServer ms = props.getMediaServer();
-        String wh = ms.getWebrtcHost();
-        if (wh != null && !wh.isBlank()) {
-            return wh.trim();
-        }
-        String httpBase = ms.getHttpPlayBaseUrl().trim();
-        try {
-            URI u = URI.create(httpBase.contains("://") ? httpBase : "http://" + httpBase);
-            if (u.getHost() != null) {
-                return u.getHost();
-            }
-        } catch (Exception ignored) {
-        }
-        return "127.0.0.1";
-    }
-
     private PreviewSessionDTO buildPlaybackDto(long deviceId, boolean running, String pid) {
-        PvVideoProperties.MediaServer ms = props.getMediaServer();
-        String httpBase = ms.getHttpPlayBaseUrl().trim().replaceAll("/+$", "");
-        String app = ms.getAppName().trim().replaceAll("^/+|/+$", "");
         String name = streamName(deviceId);
-        String hls = httpBase + "/" + app + "/" + name + ".m3u8";
-        String flv = httpBase + "/" + app + "/" + name + ".flv";
-        String webrtc = "webrtc://" + resolveWebrtcHost() + "/" + app + "/" + name;
-
+        ZlmPlaybackUrls.PreviewUrls u = ZlmPlaybackUrls.buildZlmPlayback(props, name);
         PreviewSessionDTO.PreviewSessionDTOBuilder b = PreviewSessionDTO.builder()
                 .running(running)
                 .streamKey(name)
-                .hlsUrl(hls)
-                .httpFlvUrl(flv)
-                .webrtcPlayUrl(webrtc);
+                .hlsUrl(u.hlsUrl());
         if (pid != null) {
             b.pid(pid);
         }
         return b.build();
+    }
+
+    /**
+     * RTSP/HTTP 等输入读超时（微秒），与 {@link RtspPreviewServiceImpl} 长会话 HLS 预览一致：
+     * 默认仅按 {@code pv.video.rtsp-timeout-ms} 换算时 ZLM 转发链路过短，易误判为拉流失败。
+     */
+    private long inputReadTimeoutMicros() {
+        return Math.max(60_000_000L, (long) props.getRtspTimeoutMs() * 4000L);
     }
 
     @Override
@@ -111,6 +96,12 @@ public class MediaServerRelayServiceImpl implements MediaServerRelayService {
         cmd.add("-hide_banner");
         cmd.add("-loglevel");
         cmd.add("warning");
+        // 与单路 HLS 预览一致：坏包/时间戳抖动时减轻花屏；读超时见 {@link #inputReadTimeoutMicros()}
+        cmd.add("-fflags");
+        cmd.add("+genpts+discardcorrupt");
+        // HEVC 等源流偶发丢包 / 非关键帧起播时解码器会报 POC、RPS；忽略可恢复错误避免刷屏并尽量续推
+        cmd.add("-err_detect");
+        cmd.add("ignore_err");
 
         boolean hasRemap = remapArtifacts.isPresent();
         int fps = 25;
@@ -124,10 +115,10 @@ public class MediaServerRelayServiceImpl implements MediaServerRelayService {
                 cmd.add("-rtsp_transport");
                 cmd.add("tcp");
                 cmd.add("-timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(inputReadTimeoutMicros()));
             } else {
                 cmd.add("-rw_timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(inputReadTimeoutMicros()));
             }
             cmd.add("-i");
             cmd.add(ffmpegInputUrl);
@@ -154,13 +145,16 @@ public class MediaServerRelayServiceImpl implements MediaServerRelayService {
                 cmd.add("-rtsp_transport");
                 cmd.add("tcp");
                 cmd.add("-timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(inputReadTimeoutMicros()));
             } else {
                 cmd.add("-rw_timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(inputReadTimeoutMicros()));
             }
             cmd.add("-i");
             cmd.add(ffmpegInputUrl);
+            // 统一为 TV-range yuv420p，避免 yuvj420p 等触发 swscaler deprecated 警告
+            cmd.add("-vf");
+            cmd.add("format=yuv420p");
             cmd.add("-map");
             cmd.add("0:v:0");
             cmd.add("-an");
@@ -184,20 +178,43 @@ public class MediaServerRelayServiceImpl implements MediaServerRelayService {
             if (prev != null) {
                 prev.destroy();
             }
-            drainLines(process, deviceId);
-            watchExit(process, deviceId);
+            drainLines(process, rp);
+            watchExit(process, rp);
+            String hls = ZlmPlaybackUrls.buildZlmHlsPollUrl(props, streamName(deviceId));
+            long playlistWaitMs = Math.max(30_000L, (long) props.getRtspTimeoutMs() + 15_000L);
+            try {
+                RemoteHlsPlaylistAwait.awaitFirstPlaylist(hls, process, playlistWaitMs);
+            } catch (RuntimeException ex) {
+                String tail = rp.recentFfmpegLogText();
+                relays.computeIfPresent(deviceId, (k, v) -> {
+                    if (v.process == process) {
+                        v.destroy();
+                        return null;
+                    }
+                    return v;
+                });
+                if (tail != null && !tail.isBlank()) {
+                    throw new IllegalStateException(ex.getMessage() + "\nFFmpeg 近期输出：\n" + tail, ex);
+                }
+                throw ex;
+            }
             return buildPlaybackDto(deviceId, true, String.valueOf(process.pid()));
+        } catch (IllegalStateException e) {
+            remapArtifacts.ifPresent(DistortionRemapArtifacts::deleteSilently);
+            throw e;
         } catch (Exception e) {
             remapArtifacts.ifPresent(DistortionRemapArtifacts::deleteSilently);
             throw new IllegalStateException("启动 RTMP 转发失败（请确认流媒体服务器已开启 RTMP 入站且地址正确）: " + e.getMessage(), e);
         }
     }
 
-    private void drainLines(Process process, long deviceId) {
+    private void drainLines(Process process, RelayProcess rp) {
+        long deviceId = rp.deviceId;
         logDrainPool.execute(() -> {
             try (BufferedReader br = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = br.readLine()) != null) {
+                    rp.noteFfmpegLine(line);
                     log.debug("[ffmpeg relay device-{}] {}", deviceId, line);
                 }
             } catch (Exception ignored) {
@@ -205,7 +222,8 @@ public class MediaServerRelayServiceImpl implements MediaServerRelayService {
         });
     }
 
-    private void watchExit(Process process, long deviceId) {
+    private void watchExit(Process process, RelayProcess rp) {
+        long deviceId = rp.deviceId;
         logDrainPool.execute(() -> {
             try {
                 process.waitFor();
@@ -270,14 +288,34 @@ public class MediaServerRelayServiceImpl implements MediaServerRelayService {
     }
 
     private static final class RelayProcess {
+        private static final int FFMPEG_LOG_MAX_LINES = 40;
+
         final Process process;
         final long deviceId;
         final DistortionRemapArtifacts remapArtifacts;
+        private final ArrayDeque<String> ffmpegRecentLines = new ArrayDeque<>();
 
         RelayProcess(Process process, long deviceId, DistortionRemapArtifacts remapArtifacts) {
             this.process = process;
             this.deviceId = deviceId;
             this.remapArtifacts = remapArtifacts;
+        }
+
+        synchronized void noteFfmpegLine(String line) {
+            if (line == null) {
+                return;
+            }
+            while (ffmpegRecentLines.size() >= FFMPEG_LOG_MAX_LINES) {
+                ffmpegRecentLines.removeFirst();
+            }
+            ffmpegRecentLines.addLast(line);
+        }
+
+        synchronized String recentFfmpegLogText() {
+            if (ffmpegRecentLines.isEmpty()) {
+                return "";
+            }
+            return String.join("\n", ffmpegRecentLines);
         }
 
         void destroy() {

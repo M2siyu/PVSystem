@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="stream-distribution">
     <div class="realtime-monitor-bar" aria-label="系统实时监控">
       <div class="realtime-monitor-head">
@@ -30,181 +30,111 @@
         </div>
       </div>
     </div>
-    <el-container class="dist-layout">
-      <el-aside width="280px" class="dist-aside">
-        <div class="aside-brand">
-          <el-icon class="aside-brand-icon"><VideoPlay /></el-icon>
-          <div>
-            <div class="aside-brand-title">全景视频流分发</div>
-            <div class="aside-brand-sub">WebRTC · HTTP-FLV · HLS</div>
-          </div>
-        </div>
-        <div class="aside-status" :class="{ on: serviceRunning }">
-          <span class="dot" />
-          {{ serviceRunning ? '分发服务运行中' : '分发服务未启动' }}
-        </div>
-        <div class="aside-field">
-          <span class="aside-label">选择融合全景</span>
-          <el-select
-            v-model="selectedFusionPlanId"
-            filterable
-            clearable
-            placeholder=""
-            class="aside-select"
-            :disabled="serviceRunning"
-            :loading="fusionPanoramasLoading"
-          >
-            <el-option
-              v-for="p in fusionPanoramaOptions"
-              :key="p.fusionPlanId"
-              :label="fusionPanoramaOptionLabel(p)"
-              :value="p.fusionPlanId"
-            />
-          </el-select>
-        </div>
-        <el-button
-          v-if="!serviceRunning"
-          type="success"
-          class="aside-primary-btn"
-          size="large"
-          :disabled="!selectedFusionPlanId || fusionPanoramasLoading"
-          @click="toggleService"
-        >
-          启动分发服务
-        </el-button>
-        <el-button
-          v-else
-          type="danger"
-          class="aside-primary-btn"
-          size="large"
-          @click="toggleService"
-        >
-          停止分发服务
-        </el-button>
-        <p v-if="serviceRunning && boundSummaryText" class="aside-bound">
-          {{ boundSummaryText }}
+    <div class="dist-content">
+      <el-card v-if="isAdmin" class="admin-card">
+        <template #header>
+          <span>码率策略</span>
+        </template>
+        <el-form inline>
+          <el-form-item label="模式">
+            <el-radio-group v-model="bitrateForm.bitrateMode">
+              <el-radio-button label="ABR">ABR 自适应</el-radio-button>
+              <el-radio-button label="FIXED">固定码率</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="bitrateForm.bitrateMode === 'FIXED'" label="固定码率 (kbps)">
+            <el-input-number v-model="bitrateForm.fixedBitrateKbps" :min="500" :max="50000" :step="256" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" @click="saveBitrateConfig">保存</el-button>
+          </el-form-item>
+        </el-form>
+      </el-card>
+
+      <el-card class="distribution-output-card">
+        <template #header>
+          <span>视频流分发地址</span>
+          <el-tag v-if="serviceRunning" type="success" size="small" class="header-tag">对外输出中</el-tag>
+        </template>
+        <p v-if="!serviceRunning" class="hint-text">
+          请先在「视频融合拼接」中点击「融合拼接」并等待出流；成功后将自动绑定分发并生成下列 WebRTC、HTTP-FLV、HLS 对外地址（实时流，非录像文件）。
         </p>
-      </el-aside>
-      <el-main class="dist-main">
-    <el-card v-if="isAdmin" class="admin-card">
-      <template #header>
-        <span>码率策略</span>
-      </template>
-      <el-form inline>
-        <el-form-item label="模式">
-          <el-radio-group v-model="bitrateForm.bitrateMode">
-            <el-radio-button label="ABR">ABR 自适应</el-radio-button>
-            <el-radio-button label="FIXED">固定码率</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item v-if="bitrateForm.bitrateMode === 'FIXED'" label="固定码率 (kbps)">
-          <el-input-number v-model="bitrateForm.fixedBitrateKbps" :min="500" :max="50000" :step="256" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="saveBitrateConfig">保存</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+        <p v-else class="hint-text">
+          下列地址对应当前绑定的融合全景。HLS 稳定别名（/panorama/hls.m3u8）在分发运行期间持续有效，直至对应方案拼接结束。
+        </p>
+        <el-table
+          v-if="serviceRunning && distributionOutputTableRows.length"
+          :data="distributionOutputTableRows"
+          size="small"
+          border
+          stripe
+          max-height="380"
+        >
+          <el-table-column prop="panoramaLabel" label="融合全景" min-width="200" show-overflow-tooltip />
+          <el-table-column label="HLS稳定别名（推荐外部）" min-width="240">
+            <template #default="{ row }">
+              <span v-if="!row.urls.aliasHls" class="muted">—</span>
+              <div v-else class="dist-url-row">
+                <el-tooltip :content="row.urls.aliasHls" placement="top">
+                  <span class="dist-url-ellipsis">{{ row.urls.aliasHls }}</span>
+                </el-tooltip>
+                <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.aliasHls)">复制</el-button>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="WebRTC地址" min-width="200">
+            <template #default="{ row }">
+              <div class="dist-url-row">
+                <el-tooltip :content="row.urls.webrtc" placement="top">
+                  <span class="dist-url-ellipsis">{{ row.urls.webrtc }}</span>
+                </el-tooltip>
+                <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.webrtc)">复制</el-button>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="HTTP-FLV地址" min-width="200">
+            <template #default="{ row }">
+              <div class="dist-url-row">
+                <el-tooltip :content="row.urls.httpFlv" placement="top">
+                  <span class="dist-url-ellipsis">{{ row.urls.httpFlv }}</span>
+                </el-tooltip>
+                <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.httpFlv)">复制</el-button>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="HLS地址" min-width="240">
+            <template #default="{ row }">
+              <div class="dist-url-row">
+                <el-tooltip :content="row.urls.hls" placement="top">
+                  <span class="dist-url-ellipsis">{{ row.urls.hls }}</span>
+                </el-tooltip>
+                <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.hls)">复制</el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
 
-    <el-card class="distribution-output-card">
-      <template #header>
-        <span>视频流分发地址</span>
-      </template>
-      <el-table :data="distributionOutputTableRows" size="small" border stripe max-height="380">
-        <el-table-column prop="panoramaLabel" label="融合全景" min-width="200" show-overflow-tooltip />
-        <el-table-column label="WebRTC地址" min-width="200">
-          <template #default="{ row }">
-            <div class="dist-url-row">
-              <el-tooltip :content="row.urls.webrtc" placement="top">
-                <span class="dist-url-ellipsis">{{ row.urls.webrtc }}</span>
-              </el-tooltip>
-              <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.webrtc)">复制</el-button>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="HTTP-FLV地址" min-width="200">
-          <template #default="{ row }">
-            <div class="dist-url-row">
-              <el-tooltip :content="row.urls.httpFlv" placement="top">
-                <span class="dist-url-ellipsis">{{ row.urls.httpFlv }}</span>
-              </el-tooltip>
-              <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.httpFlv)">复制</el-button>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="HLS地址" min-width="240">
-          <template #default="{ row }">
-            <div class="dist-url-row">
-              <el-tooltip :content="row.urls.hls" placement="top">
-                <span class="dist-url-ellipsis">{{ row.urls.hls }}</span>
-              </el-tooltip>
-              <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.hls)">复制</el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <el-card v-if="serviceRunning && fusionPanoramaTableRows.length" class="fusion-sources-card">
-      <template #header>
-        <span>各路融合全景流地址</span>
-      </template>
-      <p class="hint-text">下表为当前列表中的各融合方案对应的 HLS、WebRTC、HTTP-FLV 地址，可复制后拉流或建立连接。</p>
-      <el-table :data="fusionPanoramaTableRows" size="small" border stripe max-height="420">
-        <el-table-column prop="planName" label="融合方案" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="fusionPlanId" label="方案ID" width="88" />
-        <el-table-column label="HLS" min-width="260">
-          <template #default="{ row }">
-            <div class="url-row">
-              <el-tooltip :content="row.urls.hls" placement="top">
-                <span class="url-ellipsis">{{ row.urls.hls }}</span>
-              </el-tooltip>
-              <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.hls)">复制</el-button>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="WebRTC" min-width="200">
-          <template #default="{ row }">
-            <div class="url-row">
-              <el-tooltip :content="row.urls.webrtc" placement="top">
-                <span class="url-ellipsis">{{ row.urls.webrtc }}</span>
-              </el-tooltip>
-              <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.webrtc)">复制</el-button>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="HTTP-FLV" min-width="200">
-          <template #default="{ row }">
-            <div class="url-row">
-              <el-tooltip :content="row.urls.httpFlv" placement="top">
-                <span class="url-ellipsis">{{ row.urls.httpFlv }}</span>
-              </el-tooltip>
-              <el-button size="small" type="primary" link @click="copyStreamUrl(row.urls.httpFlv)">复制</el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-      </el-main>
-    </el-container>
+    </div>
   </div>
 </template>
 
+<script>
+export default { name: 'StreamDistribution' }
+</script>
+
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Monitor } from '@element-plus/icons-vue'
 import {
-  startDistributionService,
-  stopDistributionService,
   getDistributionStatus,
   getBandwidthUsage,
   getBitrateConfig,
-  updateBitrateConfig,
-  listFusionPanoramas
+  updateBitrateConfig
 } from '@/api/videoStream'
 import { useAppStore } from '@/store'
+import { sameOriginZlmPlayIfLocalHost } from '@/utils/zlmPlayUrl'
 
 const appStore = useAppStore()
 const isAdmin = computed(() => appStore.userInfo?.role === 'admin')
@@ -212,9 +142,6 @@ const isAdmin = computed(() => appStore.userInfo?.role === 'admin')
 const serviceRunning = ref(false)
 const fusionPlanIdFromApi = ref(null)
 const fusionPlanNameFromApi = ref('')
-const fusionPanoramaOptions = ref([])
-const fusionPanoramasLoading = ref(false)
-const selectedFusionPlanId = ref(null)
 const connectionCount = ref(0)
 const effectiveBitrate = ref(0)
 const bitrateMode = ref('ABR')
@@ -232,41 +159,8 @@ const bitrateForm = reactive({
   fixedBitrateKbps: 6144
 })
 
-/** 下拉演示项（ID 段 99001+ 与真实方案区分）；启动分发须选真实已拼接方案 */
-const MOCK_FUSION_PANORAMAS = [
-  {
-    fusionPlanId: 99001,
-    planName: '同层双路融合-演示',
-    streamKey: 'fusion-plan-99001',
-    hlsUrl: '',
-    running: true,
-    demo: true
-  },
-  {
-    fusionPlanId: 99002,
-    planName: '跨层多路融合-演示',
-    streamKey: 'fusion-plan-99002',
-    hlsUrl: '',
-    running: true,
-    demo: true
-  },
-  {
-    fusionPlanId: 99003,
-    planName: '多区域四路宫格-演示',
-    streamKey: 'fusion-plan-99003',
-    hlsUrl: '',
-    running: true,
-    demo: true
-  },
-  {
-    fusionPlanId: 99004,
-    planName: '大厅全景-演示',
-    streamKey: 'fusion-plan-99004',
-    hlsUrl: '',
-    running: true,
-    demo: true
-  }
-]
+/** 分发服务绑定方案的对外播放地址（来自 /stream/status） */
+const distributionOutputUrls = ref(null)
 
 const lastMetricsText = computed(() => {
   if (!lastMetricsAt.value) return '数据加载中…'
@@ -277,110 +171,72 @@ const lastMetricsText = computed(() => {
   }
 })
 
-const boundSummaryText = computed(() => {
-  if (!serviceRunning.value) return ''
-  const name = fusionPlanNameFromApi.value
+const boundPlanLabel = computed(() => {
   const id = fusionPlanIdFromApi.value
-  const bits = ['已绑定：所选融合全景流']
-  if (name) bits.push(`方案「${name}」`)
-  if (id != null && id !== '') bits.push(`方案ID ${id}`)
-  return bits.join('，')
+  const name = fusionPlanNameFromApi.value
+  if (id == null) return ''
+  return name ? `${name}（ID ${id}）` : `方案 ${id}`
 })
-
-const fusionPanoramaOptionLabel = (p) => {
-  const demo = p?.demo === true
-  const name = p?.planName || `方案 ${p?.fusionPlanId}`
-  const sk = p?.streamKey ? ` · ${p.streamKey}` : ''
-  const tag = demo ? '【演示假数据】' : ''
-  return `${name}（ID ${p?.fusionPlanId}${sk}）${tag}`
-}
-
-/** 与后端 StreamDistributionOrchestrator 占位逻辑一致：全景 SRS 流名默认 panorama */
-const PANORAMA_STREAM_ID = 'panorama'
 
 function publicOrigin() {
   if (typeof window === 'undefined') return 'http://localhost:8080'
   return window.location.origin.replace(/\/$/, '')
 }
 
-function buildPanoramaRowUrls(p) {
-  const base = publicOrigin()
-  const host = typeof window !== 'undefined' ? window.location.host : 'localhost:8080'
-  const sk = p?.streamKey || (p?.fusionPlanId != null ? `fusion-plan-${p.fusionPlanId}` : 'fusion-plan-0')
-  const hls =
-    p?.hlsUrl && String(p.hlsUrl).startsWith('http') ? String(p.hlsUrl) : `${base}/media/hls/${sk}/index.m3u8`
-  const webrtc = `webrtc://${host}/live/${PANORAMA_STREAM_ID}`
-  const httpFlv = `${base}/${PANORAMA_STREAM_ID}.flv`
-  return { webrtc, httpFlv, hls }
+function normalizePlayUrl(url) {
+  if (!url || typeof url !== 'string') return ''
+  const t = url.trim()
+  if (!t) return ''
+  if (t.startsWith('webrtc://')) return t
+  if (t.startsWith('rtsp://')) return t
+  if (t.startsWith('http://') || t.startsWith('https://')) {
+    return sameOriginZlmPlayIfLocalHost(t)
+  }
+  if (t.startsWith('/')) return `${publicOrigin()}${t}`
+  return t
 }
 
-/** 与左侧「选择融合全景」下拉同一数据源 fusionPanoramaOptions，文案与 el-option :label 一致 */
-const distributionOutputTableRows = computed(() =>
-  (fusionPanoramaOptions.value || []).map((p) => ({
-    fusionPlanId: p.fusionPlanId,
-    panoramaLabel: fusionPanoramaOptionLabel(p),
-    urls: buildPanoramaRowUrls(p)
-  }))
-)
-
-const fusionPanoramaTableRows = computed(() =>
-  (fusionPanoramaOptions.value || []).map((p) => ({
-    fusionPlanId: p.fusionPlanId,
-    planName: p.planName || `方案 ${p.fusionPlanId}`,
-    demo: !!p.demo,
-    urls: buildPanoramaRowUrls(p)
-  }))
-)
-
-let pollTimer = null
-
-const toggleService = async () => {
-  try {
-    if (serviceRunning.value) {
-      await stopDistributionService()
-      ElMessage.success('分发服务已停止')
-    } else {
-      const picked = fusionPanoramaOptions.value.find((x) => x.fusionPlanId === selectedFusionPlanId.value)
-      if (picked?.demo) {
-        ElMessage.warning('演示条目无法启动分发，请在「视频融合处理」中完成真实融合拼接后，选择列表中带真实方案名的条目')
-        return
-      }
-      await startDistributionService({ fusionPlanId: selectedFusionPlanId.value })
-      ElMessage.success('分发服务已启动')
+function buildDistributionUrls(outputOverride) {
+  const o = outputOverride || {}
+  const base = publicOrigin()
+  const id = fusionPlanIdFromApi.value
+  const sk = id != null ? `fusion-plan-${id}` : 'fusion-plan-0'
+  let aliasHls = ''
+  if (o.aliasHls) {
+    try {
+      const u = new URL(String(o.aliasHls).trim())
+      aliasHls = `${publicOrigin()}${u.pathname}${u.search}${u.hash}`
+    } catch {
+      aliasHls = normalizePlayUrl(o.aliasHls)
     }
-    await refreshAll()
-  } catch {
-    /* 拦截器已提示 */
+  }
+  return {
+    webrtc: normalizePlayUrl(o.webrtc),
+    httpFlv: normalizePlayUrl(o.httpFlv),
+    hls: normalizePlayUrl(o.hls) || `${base}/media/hls/${sk}/index.m3u8`,
+    rtsp: normalizePlayUrl(o.rtsp),
+    aliasHls
   }
 }
+
+/** 分发运行中：展示当前绑定方案及对外输出地址 */
+const distributionOutputTableRows = computed(() => {
+  if (!serviceRunning.value || fusionPlanIdFromApi.value == null) return []
+  return [
+    {
+      fusionPlanId: fusionPlanIdFromApi.value,
+      panoramaLabel: boundPlanLabel.value,
+      urls: buildDistributionUrls(distributionOutputUrls.value || {})
+    }
+  ]
+})
+
+let pollTimer = null
 
 const copyStreamUrl = (url) => {
   if (!url) return
   navigator.clipboard.writeText(url)
   ElMessage.success('已复制到剪贴板')
-}
-
-const loadFusionPanoramas = async () => {
-  fusionPanoramasLoading.value = true
-  try {
-    const res = await listFusionPanoramas()
-    const real = res.data || []
-    const ids = new Set(real.map((r) => r.fusionPlanId))
-    const extras = MOCK_FUSION_PANORAMAS.filter((m) => !ids.has(m.fusionPlanId))
-    fusionPanoramaOptions.value = [...real, ...extras]
-    if (!serviceRunning.value && selectedFusionPlanId.value != null) {
-      const ok = fusionPanoramaOptions.value.some((x) => x.fusionPlanId === selectedFusionPlanId.value)
-      if (!ok) selectedFusionPlanId.value = null
-    }
-  } catch {
-    fusionPanoramaOptions.value = [...MOCK_FUSION_PANORAMAS]
-    if (!serviceRunning.value && selectedFusionPlanId.value != null) {
-      const ok = fusionPanoramaOptions.value.some((x) => x.fusionPlanId === selectedFusionPlanId.value)
-      if (!ok) selectedFusionPlanId.value = null
-    }
-  } finally {
-    fusionPanoramasLoading.value = false
-  }
 }
 
 const loadBitrateConfig = async () => {
@@ -410,11 +266,6 @@ const saveBitrateConfig = async () => {
   }
 }
 
-const refreshAll = async () => {
-  await loadStatus()
-  await Promise.all([loadBitrateConfig(), loadFusionPanoramas()])
-}
-
 const loadStatus = async () => {
   try {
     const [statusRes, bwRes] = await Promise.all([getDistributionStatus(), getBandwidthUsage()])
@@ -424,8 +275,9 @@ const loadStatus = async () => {
         ? statusRes.data.boundFusionPlanId
         : null
     fusionPlanNameFromApi.value = statusRes.data?.boundFusionPlanName || ''
-    if (serviceRunning.value && fusionPlanIdFromApi.value != null) {
-      selectedFusionPlanId.value = fusionPlanIdFromApi.value
+    distributionOutputUrls.value = statusRes.data?.outputUrls || null
+    if (!serviceRunning.value) {
+      distributionOutputUrls.value = null
     }
     connectionCount.value = statusRes.data?.connections ?? 0
     bitrateMode.value = statusRes.data?.bitrateMode || 'ABR'
@@ -437,12 +289,25 @@ const loadStatus = async () => {
   }
 }
 
+const refreshAll = async () => {
+  await loadStatus()
+  await loadBitrateConfig()
+}
+
 onMounted(() => {
   refreshAll()
-  pollTimer = window.setInterval(async () => {
-    await loadStatus()
-    await loadFusionPanoramas()
-  }, 2000)
+  pollTimer = window.setInterval(() => loadStatus(), 2000)
+})
+
+onActivated(() => {
+  if (!pollTimer) {
+    pollTimer = window.setInterval(() => loadStatus(), 2000)
+  }
+  void refreshAll()
+})
+
+onDeactivated(() => {
+  // 页面缓存时保留轮询与分发绑定状态，切回融合页也不断开对外分发
 })
 
 onUnmounted(() => {
@@ -455,104 +320,19 @@ onUnmounted(() => {
 
 <style scoped>
 .stream-distribution {
-  color: #e0e6ed;
+  color: #c8d4e8;
 }
 
-.dist-layout {
-  align-items: stretch;
+.dist-content {
   min-height: calc(100vh - 120px);
-}
-
-.dist-aside {
-  background: linear-gradient(180deg, #152238 0%, #0d1829 100%);
-  border-right: 1px solid rgba(64, 158, 255, 0.15);
-  padding: 20px 16px;
-  box-sizing: border-box;
-}
-
-.dist-main {
-  background: transparent;
-  padding: 0 0 0 20px;
-}
-
-.aside-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.aside-brand-icon {
-  font-size: 28px;
-  color: #409eff;
-}
-
-.aside-brand-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
-}
-
-.aside-brand-sub {
-  font-size: 12px;
-  color: #8b9dc3;
-  margin-top: 2px;
-}
-
-.aside-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: #f56c6c;
-  margin-bottom: 16px;
-}
-
-.aside-status.on {
-  color: #67c23a;
-}
-
-.aside-status .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-  box-shadow: 0 0 8px currentColor;
-}
-
-.aside-field {
-  margin-bottom: 16px;
-}
-
-.aside-label {
-  display: block;
-  font-size: 12px;
-  color: #8b9dc3;
-  margin-bottom: 6px;
-}
-
-.aside-select {
-  width: 100%;
-}
-
-.aside-primary-btn {
-  width: 100%;
-  margin-bottom: 12px;
-}
-
-.aside-bound {
-  font-size: 12px;
-  color: #67c23a;
-  margin: 0;
-  word-break: break-all;
 }
 
 .realtime-monitor-bar {
   margin-bottom: 16px;
   padding: 14px 18px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #1a2d4d 0%, #122038 100%);
-  border: 1px solid rgba(64, 158, 255, 0.2);
+  background: linear-gradient(135deg, #081424 0%, #040d18 100%);
+  border: 1px solid rgba(0, 180, 224, 0.18);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
@@ -564,7 +344,7 @@ onUnmounted(() => {
   gap: 8px;
   margin-bottom: 14px;
   padding-bottom: 10px;
-  border-bottom: 1px solid rgba(64, 158, 255, 0.12);
+  border-bottom: 1px solid rgba(0, 180, 224, 0.12);
 }
 
 .realtime-monitor-title {
@@ -578,12 +358,12 @@ onUnmounted(() => {
 
 .realtime-monitor-title-icon {
   font-size: 18px;
-  color: #409eff;
+  color: #00b4e0;
 }
 
 .realtime-monitor-meta {
   font-size: 12px;
-  color: #8b9dc3;
+  color: rgba(200, 212, 232, 0.5);
 }
 
 .realtime-monitor-grid {
@@ -601,13 +381,13 @@ onUnmounted(() => {
 .realtime-metric {
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(13, 26, 45, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(0, 180, 224, 0.1);
 }
 
 .realtime-metric-label {
   font-size: 12px;
-  color: #8b9dc3;
+  color: rgba(200, 212, 232, 0.5);
   margin-bottom: 6px;
 }
 
@@ -621,19 +401,15 @@ onUnmounted(() => {
 .realtime-metric-unit {
   font-size: 13px;
   font-weight: 500;
-  color: #a8b8d8;
+  color: rgba(200, 212, 232, 0.6);
   margin-left: 2px;
 }
 
 .realtime-metric-desc {
   margin-top: 6px;
   font-size: 11px;
-  color: #7a8bad;
+  color: rgba(200, 212, 232, 0.4);
   line-height: 1.4;
-}
-
-.fusion-sources-card {
-  margin-bottom: 20px;
 }
 
 .distribution-output-card {
@@ -654,24 +430,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
-  color: #c0d0e8;
-}
-
-.fusion-sources-card .url-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.fusion-sources-card .url-ellipsis {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: #c0d0e8;
+  color: rgba(200, 212, 232, 0.8);
 }
 
 .admin-card {
@@ -680,8 +439,23 @@ onUnmounted(() => {
 
 .hint-text {
   font-size: 12px;
-  color: #8b9dc3;
+  color: rgba(200, 212, 232, 0.5);
   margin: 0 0 12px;
   line-height: 1.5;
+}
+
+.header-tag {
+  margin-left: 10px;
+  vertical-align: middle;
+}
+
+.distribution-output-card .muted {
+  color: rgba(200, 212, 232, 0.4);
+  font-size: 12px;
+}
+
+.distribution-output-card .inline-code {
+  font-size: 12px;
+  color: #00b4e0;
 }
 </style>

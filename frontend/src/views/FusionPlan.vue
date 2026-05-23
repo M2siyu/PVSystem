@@ -12,6 +12,14 @@
         </div>
       </template>
 
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        class="fusion-plan-tip"
+        title="在「视频采集管理」维护两路及以上在线摄像机；在「畸变校正处理」为各机位绑定并通过校验的标定文件。默认要求方案内全部摄像机已标定，拼接时将按 device_id 自动应用 RX-FR1.2 校正。方案配置为「已激活」后，须在「融合方案切换」中执行生效，操作员方可在「视频融合拼接」页选用；多个方案可同时生效。"
+      />
+
       <el-table :data="planList" stripe v-loading="loading">
         <el-table-column prop="planName" label="方案名称" min-width="160" />
         <el-table-column label="配置摘要" min-width="280">
@@ -23,6 +31,18 @@
         <el-table-column label="摄像机" width="88">
           <template #default="{ row }">
             {{ cameraCount(row) }} 台
+          </template>
+        </el-table-column>
+        <el-table-column label="标定就绪" width="120">
+          <template #default="{ row }">
+            <el-tag :type="row.calibrationReady ? 'success' : 'warning'" size="small">
+              {{ row.calibrationSummary || '—' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="须全部标定" width="100">
+          <template #default="{ row }">
+            {{ row.requireCalibration === 0 ? '否' : '是' }}
           </template>
         </el-table-column>
         <el-table-column prop="seamStrategy" label="接缝策略" width="90" />
@@ -99,17 +119,27 @@
             v-model="planForm.cameraIds"
             multiple
             filterable
-            placeholder="仅从「视频采集与管理」中状态为在线的设备选择，至少 2 台"
+            placeholder="仅从「视频采集管理」中状态为在线的设备选择，至少 2 台"
             style="width: 100%"
           >
             <el-option
               v-for="device in onlineDevices"
               :key="device.id"
-              :label="`${device.deviceName} (ID:${device.id})`"
+              :label="deviceOptionLabel(device)"
               :value="String(device.id)"
             />
           </el-select>
-          <div class="form-tip">列表与「视频采集与管理」一致，仅展示在线设备；保存时服务端再次校验在线状态且不少于 2 台。</div>
+          <div class="form-tip">列表与「视频采集管理」一致，仅展示在线设备；保存时服务端再次校验在线状态且不少于 2 台。标定状态来自「畸变校正处理」。</div>
+        </el-form-item>
+        <el-form-item label="须全部标定">
+          <el-switch
+            v-model="planForm.requireCalibration"
+            :active-value="1"
+            :inactive-value="0"
+            active-text="开启（推荐）"
+            inactive-text="关闭"
+          />
+          <div class="form-tip">开启时保存与融合拼接均要求所选摄像机已绑定有效标定；关闭时无标定设备将使用原图参与拼接。</div>
         </el-form-item>
         <el-form-item label="输出分辨率" prop="outputResolution">
           <el-select v-model="planForm.outputResolution" allow-create filterable default-first-option>
@@ -159,6 +189,7 @@ import {
   getFusionPlanOperationLogs
 } from '@/api/fusionPlan'
 import { getDeviceList } from '@/api/videoDevice'
+import { getBoundCalibrationDeviceIds } from '@/api/demoProcessing'
 
 const appStore = useAppStore()
 const isAdmin = computed(() => appStore.userInfo?.role === 'admin')
@@ -170,6 +201,7 @@ const dialogTitle = ref('')
 const planList = ref([])
 const allDevices = ref([])
 const operationLogs = ref([])
+const validCalibrationDeviceIds = ref(new Set())
 
 const onlineDevices = computed(() =>
   (allDevices.value || []).filter((d) => (d.status || '') === '在线')
@@ -191,7 +223,8 @@ const planForm = reactive({
   outputFrameRate: 25,
   outputBitrate: 8192,
   seamStrategy: '自动',
-  maskImageSize: '3840x2160'
+  maskImageSize: '3840x2160',
+  requireCalibration: 1
 })
 
 const rules = {
@@ -215,6 +248,14 @@ const rules = {
   outputBitrate: [{ required: true, message: '请配置码率', trigger: 'change' }],
   seamStrategy: [{ required: true, message: '请选择接缝策略', trigger: 'change' }],
   maskImageSize: [{ required: true, message: '请填写 Mask 输出尺寸', trigger: 'blur' }]
+}
+
+function deviceOptionLabel(device) {
+  const base = `${device.deviceName} (ID:${device.id})`
+  if (validCalibrationDeviceIds.value.has(device.id)) {
+    return `${base} · 已标定`
+  }
+  return `${base} · 未标定`
 }
 
 function cameraCount(row) {
@@ -242,6 +283,7 @@ const handleAdd = () => {
   planForm.outputBitrate = 8192
   planForm.seamStrategy = '自动'
   planForm.maskImageSize = '3840x2160'
+  planForm.requireCalibration = 1
   dialogVisible.value = true
 }
 
@@ -249,6 +291,7 @@ const handleEdit = (row) => {
   dialogTitle.value = '编辑融合方案'
   Object.assign(planForm, row)
   planForm.cameraIds = row.cameraIds ? row.cameraIds.split(',') : []
+  planForm.requireCalibration = row.requireCalibration === 0 ? 0 : 1
   dialogVisible.value = true
 }
 
@@ -298,7 +341,7 @@ const handleTogglePlanAvailability = async (row, makeAvailable) => {
   try {
     if (makeAvailable) {
       await ElMessageBox.confirm(
-        `将方案「${row.planName}」设为已激活？已激活方案将出现在「融合方案切换」可选列表中，并可供融合相关能力使用。`,
+        `将方案「${row.planName}」设为已激活？已激活方案可在「融合方案切换」中执行生效；生效后方可在「视频融合拼接」中选用。`,
         '设为已激活',
         { confirmButtonText: '确定', cancelButtonText: '取消', type: 'info' }
       )
@@ -306,7 +349,7 @@ const handleTogglePlanAvailability = async (row, makeAvailable) => {
       ElMessage.success('已设为已激活')
     } else {
       await ElMessageBox.confirm(
-        `将方案「${row.planName}」设为禁用？禁用后将不参与融合方案切换；若该方案为全景已采用方案，将同时清除采用标记。`,
+        `将方案「${row.planName}」设为禁用？禁用后不可执行生效；若该方案已生效，将同时清除生效标记。`,
         '设为禁用',
         { confirmButtonText: '确定禁用', cancelButtonText: '取消', type: 'warning' }
       )
@@ -359,6 +402,17 @@ const loadPlanList = async () => {
   }
 }
 
+const loadBoundCalibrations = async () => {
+  try {
+    const res = await getBoundCalibrationDeviceIds()
+    const ids = res.data || []
+    validCalibrationDeviceIds.value = new Set(ids.map((id) => Number(id)))
+  } catch (error) {
+    console.error(error)
+    validCalibrationDeviceIds.value = new Set()
+  }
+}
+
 const loadDevices = async () => {
   try {
     const res = await getDeviceList({})
@@ -383,17 +437,22 @@ const loadOperationLogs = async () => {
 watch(dialogVisible, (open) => {
   if (open) {
     loadDevices()
+    loadBoundCalibrations()
   }
 })
 
 onMounted(() => {
   loadPlanList()
   loadDevices()
+  loadBoundCalibrations()
   loadOperationLogs()
 })
 </script>
 
 <style scoped>
+.fusion-plan-tip {
+  margin-bottom: 16px;
+}
 .card-header {
   display: flex;
   justify-content: space-between;
@@ -406,13 +465,13 @@ onMounted(() => {
 }
 .form-tip {
   font-size: 12px;
-  color: #909399;
+  color: rgba(200, 212, 232, 0.5);
   line-height: 1.5;
   margin-top: 4px;
 }
 .form-tip-inline {
   margin-left: 8px;
   font-size: 12px;
-  color: #909399;
+  color: rgba(200, 212, 232, 0.5);
 }
 </style>

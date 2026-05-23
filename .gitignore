@@ -27,3 +27,6 @@ yarn-error.log*
 # 操作系统文件
 .DS_Store
 Thumbs.db
+
+# Docker 离线镜像包（体积大，勿提交）
+offline-images/*.tar

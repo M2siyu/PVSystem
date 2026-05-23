@@ -75,7 +75,7 @@ export async function downloadDeviceImportTemplate() {
   const url = window.URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = 'video-device-import-template.csv'
+  a.download = '设备导入模板.csv'
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
@@ -98,7 +98,7 @@ export function deviceHeartbeat(id) {
 
 /**
  * @param {number|string} id
- * @param {{ disableDistortionRemap?: boolean }} [options] 畸变页切换设备后未本会话上传时传 true，预览不应用 remap。
+ * @param {{ disableDistortionRemap?: boolean }} [options] 为 true 时预览不应用畸变 remap（该设备无有效绑定标定时使用）。
  */
 export function startDevicePreview(id, options = {}) {
   const params = {}
@@ -108,7 +108,9 @@ export function startDevicePreview(id, options = {}) {
   return request({
     url: `/video/device/${id}/preview/start`,
     method: 'post',
-    params
+    params,
+    // 后端需等 FFmpeg 推流 + ZLM 出 m3u8，可能超过默认 30s
+    timeout: 120000
   })
 }
 

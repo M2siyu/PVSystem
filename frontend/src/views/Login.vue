@@ -107,30 +107,55 @@ const handleLogin = async () => {
   display: flex;
   justify-content: center;
   align-items: center;
-  background: linear-gradient(135deg, #0a1628 0%, #1a365d 100%);
+  background: linear-gradient(135deg, #010710 0%, #051525 50%, #030c18 100%);
+  position: relative;
+  overflow: hidden;
+}
+
+.login-container::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background:
+    radial-gradient(ellipse at 20% 30%, rgba(0, 180, 224, 0.08) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 70%, rgba(0, 100, 160, 0.06) 0%, transparent 50%);
+  pointer-events: none;
 }
 
 .login-box {
-  width: 400px;
-  padding: 40px;
-  background: rgba(255, 255, 255, 0.05);
+  width: 420px;
+  padding: 48px 40px;
+  background: rgba(2, 12, 24, 0.92);
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(0, 180, 224, 0.2);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.4),
+    0 0 60px rgba(0, 180, 224, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(10px);
+  position: relative;
+  z-index: 1;
 }
 
 .system-title {
   text-align: center;
-  color: #409eff;
-  font-size: 28px;
+  color: #00e5ff;
+  font-size: 26px;
+  font-weight: 600;
   margin-bottom: 8px;
+  letter-spacing: 0.06em;
+  text-shadow: 0 0 20px rgba(0, 229, 255, 0.3);
 }
 
 .system-subtitle {
   text-align: center;
-  color: #8b9dc3;
-  font-size: 14px;
-  margin-bottom: 32px;
+  color: rgba(200, 212, 232, 0.6);
+  font-size: 13px;
+  margin-bottom: 36px;
+  letter-spacing: 0.04em;
 }
 
 .login-form {
@@ -139,12 +164,26 @@ const handleLogin = async () => {
 
 .login-button {
   width: 100%;
+  height: 44px;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  background: linear-gradient(90deg, #00b4e0 0%, #0090b8 100%);
+  border: none;
+  border-radius: 6px;
+  transition: all 0.3s;
+}
+
+.login-button:hover {
+  background: linear-gradient(90deg, #00c5eb 0%, #00a0c8 100%);
+  box-shadow: 0 4px 16px rgba(0, 180, 224, 0.35);
+  transform: translateY(-1px);
 }
 
 .login-tip {
-  margin-top: 16px;
+  margin-top: 20px;
   text-align: center;
-  color: #606266;
+  color: rgba(200, 212, 232, 0.4);
   font-size: 12px;
 }
 </style>

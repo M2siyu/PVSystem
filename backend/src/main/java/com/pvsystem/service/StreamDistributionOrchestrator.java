@@ -5,6 +5,8 @@ import com.pvsystem.dto.FusionPanoramaSessionDTO;
 import com.pvsystem.dto.PreviewSessionDTO;
 import com.pvsystem.dto.StreamBitrateConfigDTO;
 import com.pvsystem.dto.StreamDistributionStartDTO;
+import com.pvsystem.dto.StreamPlaybackUrlsDTO;
+import com.pvsystem.util.ZlmPlaybackUrls;
 import com.pvsystem.entity.FusionPlan;
 import com.pvsystem.entity.StreamDistributionConfig;
 import com.pvsystem.repository.StreamDistributionConfigRepository;
@@ -204,7 +206,7 @@ public class StreamDistributionOrchestrator {
             return false;
         }
         PreviewSessionDTO fusion = fusionStitchPreviewService.getFusionStitchStatus(pid);
-        if (!fusion.isRunning()) {
+        if (fusion.getStreamKey() == null || fusion.getStreamKey().isBlank()) {
             return false;
         }
         this.boundFusionPlanId = pid;
@@ -224,6 +226,31 @@ public class StreamDistributionOrchestrator {
         lastTickDeliveredMbps = 0;
         networkUtilEma = 0.28;
         return true;
+    }
+
+    /**
+     * 融合拼接停止：若绑定的是该方案则解绑，或自动切换到其它仍在输出的全景。
+     */
+    public synchronized void onFusionStitchStopped(Long fusionPlanId) {
+        if (fusionPlanId == null) {
+            stopDistributionPipeline();
+            return;
+        }
+        if (!pipelineRunning || !fusionPlanId.equals(boundFusionPlanId)) {
+            return;
+        }
+        for (FusionPanoramaSessionDTO s : fusionStitchPreviewService.listRunningFusionPanoramas()) {
+            if (s.getFusionPlanId() == null || fusionPlanId.equals(s.getFusionPlanId())) {
+                continue;
+            }
+            if (s.getStreamKey() != null && !s.getStreamKey().isBlank()) {
+                StreamDistributionStartDTO next = new StreamDistributionStartDTO();
+                next.setFusionPlanId(s.getFusionPlanId());
+                startDistributionPipeline(next);
+                return;
+            }
+        }
+        stopDistributionPipeline();
     }
 
     public Map<String, Object> buildDistributionStatus() {
@@ -247,7 +274,40 @@ public class StreamDistributionOrchestrator {
         status.put("maxConnectionsPerNode", props.getDistribution().getMaxConnectionsPerNode());
         status.put("abrNetworkUtilizationEma", round2(networkUtilEma));
         status.put("abrReferenceNetworkMbps", round2(props.getDistribution().getAbrReferenceNetworkMbps()));
+        status.put("boundHlsStreamKey", getBoundHlsStreamKey());
+        StreamPlaybackUrlsDTO outputUrls = buildBoundPlaybackUrls();
+        if (outputUrls != null) {
+            status.put("outputUrls", outputUrls);
+        }
         return status;
+    }
+
+    /**
+     * 当前绑定融合全景的多协议播放地址；分发未运行或拼接已停时返回 null。
+     */
+    public StreamPlaybackUrlsDTO buildBoundPlaybackUrls() {
+        if (!pipelineRunning || boundFusionPlanId == null) {
+            return null;
+        }
+        PreviewSessionDTO st = fusionStitchPreviewService.getFusionStitchStatus(boundFusionPlanId);
+        if (st.getStreamKey() == null || st.getStreamKey().isBlank()) {
+            return null;
+        }
+        String base = props.getPublicBaseUrl().replaceAll("/$", "");
+        String panoramaId = props.getPanoramaStreamId() != null ? props.getPanoramaStreamId().trim() : "panorama";
+        String aliasHls = base + "/" + panoramaId + "/hls.m3u8";
+        StreamPlaybackUrlsDTO.StreamPlaybackUrlsDTOBuilder b = StreamPlaybackUrlsDTO.builder().aliasHls(aliasHls);
+        String key = st.getStreamKey();
+        if (st.getHlsUrl() != null && !st.getHlsUrl().isBlank()) {
+            b.hls(st.getHlsUrl());
+        } else if (key != null && !key.isBlank()) {
+            b.hls(base + "/media/hls/" + key + "/index.m3u8");
+        }
+        if (key != null && !key.isBlank() && props.getMediaServer().isEnabled()) {
+            ZlmPlaybackUrls.PreviewUrls u = ZlmPlaybackUrls.buildZlmPlayback(props, key);
+            b.httpFlv(u.httpFlvUrl()).webrtc(u.webrtcPlayUrl()).rtsp(u.rtspUrl());
+        }
+        return b.build();
     }
 
     public Map<String, Object> buildBandwidthUsage() {
@@ -287,14 +347,10 @@ public class StreamDistributionOrchestrator {
             return null;
         }
         PreviewSessionDTO st = fusionStitchPreviewService.getFusionStitchStatus(boundFusionPlanId);
-        if (st.isRunning() && st.getStreamKey() != null && !st.getStreamKey().isBlank()) {
+        if (st.getStreamKey() != null && !st.getStreamKey().isBlank()) {
             return st.getStreamKey();
         }
         return null;
-    }
-
-    public List<FusionPanoramaSessionDTO> listFusionPanoramaSessions() {
-        return fusionStitchPreviewService.listRunningFusionPanoramas();
     }
 
     private static final class NodeRuntime {

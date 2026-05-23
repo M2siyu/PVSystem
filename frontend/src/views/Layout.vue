@@ -8,10 +8,11 @@
       <el-menu
         :default-active="activeMenu"
         :collapse="collapsed"
-        background-color="#0d1a2d"
-        text-color="#8b9dc3"
-        active-text-color="#409eff"
+        background-color="#020a18"
+        text-color="rgba(200, 212, 232, 0.65)"
+        active-text-color="#00e5ff"
         :unique-opened="true"
+        class="pv-sidebar-menu"
       >
         <el-menu-item index="/dashboard" @click="onMenuItemClick">
           <el-icon><Odometer /></el-icon>
@@ -19,7 +20,7 @@
         </el-menu-item>
         <el-menu-item index="/video/device" @click="onMenuItemClick">
           <el-icon><VideoCamera /></el-icon>
-          <template #title>视频采集与管理</template>
+          <template #title>视频采集管理</template>
         </el-menu-item>
         <el-menu-item index="/processing/distortion" @click="onMenuItemClick">
           <el-icon><Aim /></el-icon>
@@ -79,7 +80,11 @@
         </div>
       </el-header>
       <el-main class="main-content">
-        <router-view :key="route.fullPath" />
+        <router-view v-slot="{ Component }">
+          <keep-alive :include="['FusionDemo', 'StreamDistribution']">
+            <component :is="Component" :key="route.name" />
+          </keep-alive>
+        </router-view>
       </el-main>
     </el-container>
   </el-container>
@@ -136,26 +141,29 @@ const handleCommand = (command) => {
   position: relative;
   z-index: 100;
   flex-shrink: 0;
-  background-color: #0d1a2d;
+  background-color: #020a18;
   transition: width 0.3s;
+  box-shadow: inset -1px 0 0 rgba(0, 180, 224, 0.12);
 }
 
 .logo {
   height: 60px;
   line-height: 60px;
   text-align: center;
-  color: #409eff;
-  font-size: 18px;
-  font-weight: bold;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  color: #00b4e0;
+  font-size: 16px;
+  font-weight: 600;
+  border-bottom: 1px solid rgba(0, 180, 224, 0.18);
+  letter-spacing: 0.04em;
 }
 
 .header {
-  background-color: #0d1a2d;
+  background-color: #020a18;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(0, 180, 224, 0.15);
+  padding: 0 20px;
 }
 
 .header-left {
@@ -166,7 +174,14 @@ const handleCommand = (command) => {
 .collapse-icon {
   font-size: 20px;
   cursor: pointer;
-  color: #8b9dc3;
+  color: #00b4e0;
+  padding: 4px;
+  border-radius: 4px;
+  transition: background 0.2s;
+}
+
+.collapse-icon:hover {
+  background: rgba(0, 180, 224, 0.12);
 }
 
 .header-right {
@@ -176,23 +191,73 @@ const handleCommand = (command) => {
 }
 
 .version {
-  color: #606266;
-  font-size: 12px;
+  color: rgba(0, 180, 224, 0.5);
+  font-size: 11px;
+  letter-spacing: 0.05em;
 }
 
 .user-info {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #e0e6ed;
+  color: #c8d4e8;
   cursor: pointer;
+  padding: 6px 12px;
+  border-radius: 4px;
+  transition: background 0.2s;
+}
+
+.user-info:hover {
+  background: rgba(0, 180, 224, 0.1);
 }
 
 .main-content {
   flex: 1;
   min-width: 0;
   overflow-x: hidden;
-  background-color: #0a1628;
+  background-color: #050b14;
   padding: 20px;
+}
+
+:deep(.pv-sidebar-menu .el-menu-item) {
+  height: 48px;
+  line-height: 48px;
+  margin: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+
+:deep(.pv-sidebar-menu .el-menu-item:hover) {
+  background: rgba(0, 180, 224, 0.12) !important;
+  color: #00e5ff !important;
+}
+
+:deep(.pv-sidebar-menu .el-menu-item.is-active) {
+  background: linear-gradient(90deg, rgba(0, 180, 224, 0.18) 0%, rgba(0, 180, 224, 0.08) 100%) !important;
+  color: #00e5ff !important;
+  border-left: 3px solid #00b4e0;
+}
+
+:deep(.pv-sidebar-menu .el-menu-item.is-active::before) {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #00b4e0;
+}
+
+:deep(.pv-sidebar-menu .el-sub-menu__title) {
+  height: 48px;
+  line-height: 48px;
+  margin: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+
+:deep(.pv-sidebar-menu .el-sub-menu__title:hover) {
+  background: rgba(0, 180, 224, 0.12) !important;
+  color: #00e5ff !important;
 }
 </style>

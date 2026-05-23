@@ -22,6 +22,13 @@ export function getActivePlan() {
   })
 }
 
+export function getEffectiveFusionPlans() {
+  return request({
+    url: '/fusion/plan/effective',
+    method: 'get'
+  })
+}
+
 export function addFusionPlan(data, operator) {
   const params = {}
   if (operator) params.operator = operator
@@ -97,9 +104,54 @@ export function switchFusionPlan(planId, switchMode, operator, smoothDurationSec
   })
 }
 
+/**
+ * @param {number[]} planIds
+ * @param {number} switchMode 0 立即 / 1 平滑
+ * @param {string} [operator]
+ * @param {number} [smoothDurationSeconds]
+ */
+/**
+ * @param {number[]} planIds
+ * @param {string} [operator]
+ */
+export function deactivateFusionPlansBatch(planIds, operator) {
+  const params = { planIds: (planIds || []).join(',') }
+  if (operator) params.operator = operator
+  return request({
+    url: '/fusion/plan/switch/deactivate/batch',
+    method: 'post',
+    params
+  })
+}
+
+export function switchFusionPlansBatch(planIds, switchMode, operator, smoothDurationSeconds) {
+  const params = {
+    planIds: (planIds || []).join(','),
+    switchMode
+  }
+  if (operator) params.operator = operator
+  if (smoothDurationSeconds != null && smoothDurationSeconds !== '') {
+    params.smoothDurationSeconds = smoothDurationSeconds
+  }
+  return request({
+    url: '/fusion/plan/switch/batch',
+    method: 'post',
+    params,
+    timeout: 130000
+  })
+}
+
 export function getSwitchHistory() {
   return request({
     url: '/fusion/plan/switch/history',
+    method: 'get'
+  })
+}
+
+/** 外部 REST 对接说明（管理员页展示，不含令牌） */
+export function getSwitchExternalIntegration() {
+  return request({
+    url: '/fusion/plan/switch/external-integration',
     method: 'get'
   })
 }

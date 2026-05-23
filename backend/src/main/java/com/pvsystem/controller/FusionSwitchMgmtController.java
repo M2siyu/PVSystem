@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>
  * 鉴权：请求头 {@code X-PV-Mgmt-Token} 与配置项 {@code pv.management.api-token} 完全一致。
  * 可选请求头 {@code X-External-Caller-Id}：写入切换历史「操作人」字段，便于区分调用方。
+ * <p>
+ * 请求体推荐：{@code planId} + {@code smoothDurationSeconds}（1～120），无需管理员登录即可对目标方案执行平滑生效。
  */
 @RestController
 @RequestMapping("/api/v1/mgmt/fusion/plan")
@@ -44,8 +46,19 @@ public class FusionSwitchMgmtController {
         if (token == null || !configured.equals(token.trim())) {
             return ApiResponse.error(403, "管理服务令牌无效或未授权");
         }
-        if (body == null || body.getPlanId() == null || body.getSwitchMode() == null) {
-            return ApiResponse.error(400, "请求体需包含 planId、switchMode（可选 smoothDurationSeconds）");
+        if (body == null || body.getPlanId() == null) {
+            return ApiResponse.error(400, "请求体需包含 planId；平滑生效请同时传 smoothDurationSeconds（1～120）");
+        }
+
+        int switchMode;
+        Integer smoothSeconds = body.getSmoothDurationSeconds();
+        if (body.getSwitchMode() != null) {
+            switchMode = body.getSwitchMode();
+        } else if (smoothSeconds != null && smoothSeconds > 0) {
+            switchMode = FusionSwitchConstants.MODE_SMOOTH;
+        } else {
+            switchMode = FusionSwitchConstants.MODE_IMMEDIATE;
+            smoothSeconds = null;
         }
 
         String operator = callerId != null && !callerId.isBlank()
@@ -57,14 +70,14 @@ public class FusionSwitchMgmtController {
             return ApiResponse.error(400, "方案不存在");
         }
         if (Integer.valueOf(0).equals(targetPlan.getEnabled())) {
-            return ApiResponse.error(400, "方案已禁用，无法切换");
+            return ApiResponse.error(400, "方案已禁用，无法生效");
         }
 
         try {
             FusionSwitchResultDTO data = fusionPlanService.switchFusionPlan(
                     body.getPlanId(),
-                    body.getSwitchMode(),
-                    body.getSmoothDurationSeconds(),
+                    switchMode,
+                    smoothSeconds,
                     operator,
                     FusionSwitchConstants.TRIGGER_API);
             return ApiResponse.success(data);

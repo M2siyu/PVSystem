@@ -21,7 +21,7 @@ html, body, #app {
 }
 
 body {
-  background-color: #0a1628;
-  color: #e0e6ed;
+  background-color: #050b14;
+  color: #c8d4e8;
 }
 </style>

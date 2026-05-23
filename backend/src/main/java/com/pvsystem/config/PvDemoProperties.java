@@ -37,4 +37,10 @@ public class PvDemoProperties {
      * 生产环境请在 application-local.yml 中设为 false。
      */
     private boolean fusionDegradationDemoAlarmSeed = true;
+
+    /**
+     * 启动时写入多条参数各异的摄像机演示设备，供「设备状态监控」页展示在线/降级/离线三色与指标。
+     * 生产环境请在 application-local.yml 中设为 false。
+     */
+    private boolean monitorDemoDeviceSeed = true;
 }

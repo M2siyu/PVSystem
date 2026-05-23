@@ -50,7 +50,7 @@ public class FusionPlan {
     @Column(length = 16)
     private String maskImageFormat;
 
-    /** 1：全景已采用的方案（同时须为「已激活」可供切换） */
+    /** 1：已生效，可在视频融合拼接模块选用；0 或 null：未生效。允许多个方案同时生效。 */
     private Integer isActive;
 
     /**
@@ -61,6 +61,12 @@ public class FusionPlan {
     private Integer switchMode;
 
     private Integer switchDuration;
+
+    /**
+     * 1 或 null：方案内摄像机须均已通过畸变标定校验方可保存/拼接；0：允许无标定（拼接时对无标定路使用原图）。
+     */
+    @Column(name = "require_calibration")
+    private Integer requireCalibration;
 
     private LocalDateTime createTime;
 

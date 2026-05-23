@@ -18,7 +18,21 @@ export function getCalibrationStatus(deviceId) {
   })
 }
 
-/** 融合方案配置中已激活（未禁用）的方案列表，供视频融合页选择 */
+export function getBoundCalibrationDeviceIds() {
+  return request({
+    url: '/demo/processing/calibration/bound-device-ids',
+    method: 'get'
+  })
+}
+
+export function unbindCalibration(deviceId) {
+  return request({
+    url: `/demo/processing/calibration/${deviceId}`,
+    method: 'delete'
+  })
+}
+
+/** 已在「融合方案切换」中执行生效（isActive=1）且未禁用的方案，供视频融合页下拉选用 */
 export function getFusionPlansActivated() {
   return request({
     url: '/demo/processing/fusion/plans-activated',
@@ -40,5 +54,23 @@ export function stopFusionStitch() {
   return request({
     url: '/demo/processing/fusion-stitch/stop',
     method: 'post'
+  })
+}
+
+/** 仅停止指定方案的融合拼接（其它方案继续出流，便于多方案 + 分发） */
+export function stopFusionStitchByPlan(planId) {
+  return request({
+    url: '/demo/processing/fusion-stitch/stop-by-plan',
+    method: 'post',
+    params: { planId }
+  })
+}
+
+/** 查询指定方案融合 FFmpeg 是否仍在运行（前端保活轮询） */
+export function getFusionStitchStatus(planId) {
+  return request({
+    url: '/demo/processing/fusion-stitch/status',
+    method: 'get',
+    params: { planId }
   })
 }

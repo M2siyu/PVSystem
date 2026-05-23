@@ -72,16 +72,17 @@ public class VideoDeviceController {
     }
 
     /**
-     * 下载 CSV 批量导入模板（UTF-8，含示例行）。
+     * 下载 CSV 批量导入模板（UTF-8，仅表头）。
      */
     @GetMapping("/import/template")
     public ResponseEntity<byte[]> downloadImportTemplate() {
-        String csv = "deviceName,deviceIp,devicePort,protocolType,deviceType,username,password,rtspPath\n"
-                + "示例枪机-01,192.168.1.100,554,RTSP,枪机,admin,123456,/Streaming/Channels/101\n";
+        // 表头与「添加设备」对话框表单项 label 一致，仅表头无示例行
+        String csv = "\uFEFF设备名称,IP地址,端口,协议类型,设备类型,用户名,密码,RTSP路径\n";
         byte[] body = csv.getBytes(StandardCharsets.UTF_8);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
-        headers.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"video-device-import-template.csv\"");
+        headers.set(HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename=\"device-import-template.csv\"; filename*=UTF-8''%E8%AE%BE%E5%A4%87%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.csv");
         return ResponseEntity.ok().headers(headers).body(body);
     }
 

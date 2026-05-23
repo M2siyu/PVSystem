@@ -22,7 +22,7 @@ const routes = [
         path: 'video/device',
         name: 'VideoDevice',
         component: () => import('@/views/VideoDevice.vue'),
-        meta: { title: '视频采集与管理' }
+        meta: { title: '视频采集管理' }
       },
       {
         path: 'processing/distortion',
@@ -34,7 +34,7 @@ const routes = [
         path: 'processing/fusion',
         name: 'FusionDemo',
         component: () => import('@/views/VideoFusionDemo.vue'),
-        meta: { title: '视频融合拼接' }
+        meta: { title: '视频融合拼接', keepAlive: true }
       },
       {
         path: 'fusion/plan',
@@ -58,7 +58,7 @@ const routes = [
         path: 'stream/distribution',
         name: 'StreamDistribution',
         component: () => import('@/views/StreamDistribution.vue'),
-        meta: { title: '视频流分发' }
+        meta: { title: '视频流分发', keepAlive: true }
       },
       {
         path: 'monitor/device',

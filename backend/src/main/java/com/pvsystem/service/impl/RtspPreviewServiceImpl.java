@@ -207,7 +207,9 @@ public class RtspPreviewServiceImpl implements RtspPreviewService {
             int w = v.path("width").asInt(0);
             int h = v.path("height").asInt(0);
             String codec = v.path("codec_name").asText("");
-            double fps = parseFrameRate(v.path("r_frame_rate").asText("0/0"));
+            double fps = mergeProbeFrameRates(
+                    parseFrameRate(v.path("r_frame_rate").asText("0/0")),
+                    parseFrameRate(v.path("avg_frame_rate").asText("0/0")));
             return VideoProbeResult.builder()
                     .success(true)
                     .message("连接成功")
@@ -243,6 +245,26 @@ public class RtspPreviewServiceImpl implements RtspPreviewService {
         } catch (NumberFormatException e) {
             return 0;
         }
+    }
+
+    /**
+     * 融合/预览用：取 r_frame_rate 与 avg_frame_rate 中较保守的值，避免元数据宣称高帧率而实际送帧慢，
+     * 进而在 FFmpeg fps 滤镜中大量重复帧、某一格长时间不变。
+     */
+    static double mergeProbeFrameRates(double rFps, double avgFps) {
+        boolean rOk = rFps > 0.5 && rFps < 120.0;
+        boolean aOk = avgFps > 0.5 && avgFps < 120.0;
+        double chosen;
+        if (rOk && aOk) {
+            chosen = Math.min(rFps, avgFps);
+        } else if (rOk) {
+            chosen = rFps;
+        } else if (aOk) {
+            chosen = avgFps;
+        } else {
+            return 0;
+        }
+        return Math.min(60.0, Math.max(1.0, chosen));
     }
 
     @Override
@@ -289,6 +311,10 @@ public class RtspPreviewServiceImpl implements RtspPreviewService {
         cmd.add("-hide_banner");
         cmd.add("-loglevel");
         cmd.add("warning");
+        // 预览为长会话：读超时过短易在偶发抖动时退出进程；与 ffprobe 的 rtsp-timeout-ms 解耦，至少 60s、且为探测超时的 4 倍
+        final long previewInputReadTimeoutUs = Math.max(60_000_000L, (long) props.getRtspTimeoutMs() * 4000L);
+        cmd.add("-fflags");
+        cmd.add("+genpts+discardcorrupt");
         if (hasRemap) {
             DistortionRemapArtifacts a = remapOpt.get();
             if (demoProperties.isDistortionFfmpegHwaccel() && distortionGpuCapability.isAccelerationAvailable()) {
@@ -299,10 +325,10 @@ public class RtspPreviewServiceImpl implements RtspPreviewService {
                 cmd.add("-rtsp_transport");
                 cmd.add("tcp");
                 cmd.add("-timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(previewInputReadTimeoutUs));
             } else {
                 cmd.add("-rw_timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(previewInputReadTimeoutUs));
             }
             cmd.add("-i");
             cmd.add(input);
@@ -326,10 +352,10 @@ public class RtspPreviewServiceImpl implements RtspPreviewService {
                 cmd.add("-rtsp_transport");
                 cmd.add("tcp");
                 cmd.add("-timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(previewInputReadTimeoutUs));
             } else {
                 cmd.add("-rw_timeout");
-                cmd.add(String.valueOf(props.getRtspTimeoutMs() * 1000L));
+                cmd.add(String.valueOf(previewInputReadTimeoutUs));
             }
             cmd.add("-i");
             cmd.add(input);
@@ -358,7 +384,8 @@ public class RtspPreviewServiceImpl implements RtspPreviewService {
         // program_date_time：生成 EXT-X-PROGRAM-DATE-TIME，前端 hls.js playingDate 可与摄像机时间轴对齐
         cmd.add("delete_segments+append_list+omit_endlist+program_date_time");
         cmd.add("-hls_segment_filename");
-        cmd.add(outDir.resolve("segment_%03d.ts").toString());
+        // %03d 约 33 分钟回绕，复用文件名会与 delete_segments / 浏览器缓存竞态，表现为长时间后停画
+        cmd.add(outDir.resolve("segment_%09d.ts").toString());
         cmd.add(playlist.toString());
 
         ProcessBuilder pb = new ProcessBuilder(cmd);

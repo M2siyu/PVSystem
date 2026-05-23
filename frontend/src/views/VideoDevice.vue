@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <div class="card-header">
-          <span>视频采集与管理</span>
+          <span>视频采集管理</span>
           <div class="header-actions">
             <span class="live-hint">列表每 10 秒自动刷新监控参数</span>
             <el-button @click="handleBatchImport">批量导入</el-button>
@@ -13,6 +13,14 @@
           </div>
         </div>
       </template>
+
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        class="video-device-tip"
+        title="维护接入全景系统的摄像机（含 RTSP/GB28181/HTTP-FLV）。至少两路在线设备可被「融合方案配置」选入拼接；预览与心跳依赖 FFmpeg/ffprobe。"
+      />
 
       <el-table :data="pagedDeviceList" stripe v-loading="loading">
         <el-table-column prop="deviceName" label="设备名称" min-width="140" />
@@ -240,7 +248,7 @@
     <el-dialog v-model="batchVisible" title="批量导入设备" width="560px" destroy-on-close @closed="onBatchDialogClosed">
       <p class="verify-hint">
         下载 CSV
-        模板，按列填写设备名称、IP、端口、协议、类型、用户名、密码、RTSP 路径；Excel 请先「另存为 CSV（UTF-8）」。上传后系统将逐条写入 H2 数据库并执行 RTSP
+        模板，按列填写设备名称、IP地址、端口、协议类型、设备类型、用户名、密码、RTSP路径；Excel 请先「另存为 CSV（UTF-8）」。上传后系统将逐条写入 H2 数据库并执行 RTSP
         探测，流验证失败的条目将单独列出原因。
       </p>
       <div class="batch-actions">
@@ -300,6 +308,7 @@ import {
   batchImportCsv,
   downloadDeviceImportTemplate
 } from '@/api/videoDevice'
+import { sameOriginZlmHlsIfLocalHost } from '@/utils/zlmPlayUrl'
 
 const loading = ref(false)
 const dialogVisible = ref(false)
@@ -341,7 +350,9 @@ const isFfprobeProtocol = (proto) =>
 const pickPlaylistFromPreviewRes = (res, deviceId) => {
   const d = res?.data
   if (!d) return `/media/hls/device-${deviceId}/index.m3u8`
-  if (d.hlsUrl && String(d.hlsUrl).startsWith('http')) return d.hlsUrl
+  if (d.hlsUrl && String(d.hlsUrl).startsWith('http')) {
+    return sameOriginZlmHlsIfLocalHost(String(d.hlsUrl))
+  }
   const key = d.streamKey || `device-${deviceId}`
   return `/media/hls/${key}/index.m3u8`
 }
@@ -709,7 +720,18 @@ const attachHlsToMedia = (videoEl, playlistSrc, quadSlotIndex) => {
   }
 
   if (Hls.isSupported()) {
-    const hls = new Hls({ enableWorker: true, lowLatencyMode: true })
+    const hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      liveSyncDurationCount: 3,
+      liveMaxLatencyDurationCount: 16,
+      maxBufferLength: 32,
+      maxMaxBufferLength: 38,
+      maxBufferHole: 1.2,
+      fragLoadingTimeOut: 30000,
+      manifestLoadingTimeOut: 20000,
+      maxLoadingDelay: 4
+    })
     if (quadSlotIndex == null) {
       singlePreviewHlsInstance = hls
     } else {
@@ -717,10 +739,31 @@ const attachHlsToMedia = (videoEl, playlistSrc, quadSlotIndex) => {
     }
     hls.loadSource(playlistSrc)
     hls.attachMedia(videoEl)
+    let recoverAttempts = 0
+    const maxRecover = 10
     hls.on(Hls.Events.ERROR, (_, data) => {
-      if (data.fatal) {
-        onFatal('播放失败：' + (data.type || '') + ' ' + (data.details || ''))
+      if (!data.fatal) return
+      if (recoverAttempts < maxRecover) {
+        if (data.type === 'networkError') {
+          recoverAttempts++
+          try {
+            hls.startLoad()
+            return
+          } catch (e) {
+            /* fall through */
+          }
+        }
+        if (data.type === 'mediaError') {
+          recoverAttempts++
+          try {
+            hls.recoverMediaError()
+            return
+          } catch (e) {
+            /* fall through */
+          }
+        }
       }
+      onFatal('播放失败：' + (data.type || '') + ' ' + (data.details || ''))
     })
   } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
     videoEl.src = playlistSrc
@@ -1097,6 +1140,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.video-device-tip {
+  margin-bottom: 16px;
+}
 .card-header {
   display: flex;
   justify-content: space-between;
@@ -1113,7 +1159,7 @@ onUnmounted(() => {
 
 .live-hint {
   font-size: 12px;
-  color: #909399;
+  color: rgba(200, 212, 232, 0.5);
 }
 
 .pagination {
@@ -1136,18 +1182,18 @@ onUnmounted(() => {
 }
 
 .status-dot.is-online {
-  background: #67c23a;
-  box-shadow: 0 0 6px rgba(103, 194, 58, 0.8);
+  background: #00d4a0;
+  box-shadow: 0 0 8px rgba(0, 212, 160, 0.7);
 }
 
 .status-dot.is-offline {
-  background: #f56c6c;
-  box-shadow: 0 0 6px rgba(245, 108, 108, 0.65);
+  background: #ff4d6a;
+  box-shadow: 0 0 8px rgba(255, 77, 106, 0.6);
 }
 
 .verify-hint {
   font-size: 13px;
-  color: #909399;
+  color: rgba(200, 212, 232, 0.5);
   margin: 0 0 12px;
   line-height: 1.5;
 }
@@ -1164,7 +1210,7 @@ onUnmounted(() => {
   position: relative;
   border-radius: 8px;
   overflow: hidden;
-  background: #000;
+  background: #030a12;
 }
 
 .preview-single-timebar {
@@ -1173,7 +1219,7 @@ onUnmounted(() => {
   bottom: 0;
   right: auto;
   padding: 10px 12px 12px 12px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), transparent);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), transparent);
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -1191,7 +1237,7 @@ onUnmounted(() => {
   font-size: 15px;
   color: #fff;
   letter-spacing: 0.04em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .preview-video-no-controls {
@@ -1202,7 +1248,7 @@ onUnmounted(() => {
 .preview-video {
   width: 100%;
   max-height: 480px;
-  background: #000;
+  background: #030a12;
   border-radius: 8px;
 }
 
@@ -1214,10 +1260,11 @@ onUnmounted(() => {
 
 .quad-cell {
   position: relative;
-  background: #0a0a0a;
+  background: #030a12;
   border-radius: 8px;
   overflow: hidden;
   min-height: 220px;
+  border: 1px solid rgba(0, 180, 224, 0.1);
 }
 
 .quad-cell-body {
@@ -1231,7 +1278,7 @@ onUnmounted(() => {
   width: 100%;
   border-radius: 8px;
   overflow: hidden;
-  background: #000;
+  background: #030a12;
 }
 
 .quad-slot-timebar {
@@ -1239,7 +1286,7 @@ onUnmounted(() => {
   left: 0;
   bottom: 0;
   padding: 10px 12px 12px 12px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), transparent);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), transparent);
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -1257,7 +1304,7 @@ onUnmounted(() => {
   font-size: 15px;
   color: #fff;
   letter-spacing: 0.04em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .quad-placeholder {
@@ -1269,27 +1316,27 @@ onUnmounted(() => {
   justify-content: center;
   text-align: center;
   padding: 16px;
-  background: #141414;
-  color: #c0c4cc;
+  background: #040d16;
+  color: rgba(200, 212, 232, 0.5);
   z-index: 1;
 }
 
 .quad-placeholder--muted {
-  background: #121212;
-  color: #a8abb2;
+  background: #030a12;
+  color: rgba(200, 212, 232, 0.35);
 }
 
 .quad-placeholder-title {
   font-size: 14px;
   font-weight: 500;
-  color: #dcdfe6;
+  color: rgba(200, 212, 232, 0.7);
   margin-bottom: 6px;
 }
 
 .quad-placeholder-sub {
   font-size: 12px;
   line-height: 1.5;
-  color: #909399;
+  color: rgba(200, 212, 232, 0.4);
 }
 
 .preview-video.quad {
@@ -1304,7 +1351,7 @@ onUnmounted(() => {
   bottom: 44px;
   font-size: 12px;
   color: #fff;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 0 1px 3px #000;
   pointer-events: none;
   z-index: 2;
   max-width: calc(100% - 100px);
@@ -1337,17 +1384,17 @@ onUnmounted(() => {
 }
 
 .batch-fail-scroll {
-  border: 1px solid #ebeef5;
+  border: 1px solid rgba(0, 180, 224, 0.15);
   border-radius: 6px;
   padding: 8px 12px;
-  background: #fafafa;
+  background: rgba(2, 12, 24, 0.5);
 }
 
 .batch-fail-list {
   margin: 0;
   padding-left: 18px;
   font-size: 13px;
-  color: #606266;
+  color: rgba(200, 212, 232, 0.7);
   line-height: 1.6;
 }
 </style>

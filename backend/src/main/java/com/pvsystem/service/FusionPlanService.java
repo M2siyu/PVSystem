@@ -2,6 +2,8 @@ package com.pvsystem.service;
 
 import com.pvsystem.dto.FusionPlanDTO;
 import com.pvsystem.dto.FusionPlanOperationLogVO;
+import com.pvsystem.dto.FusionPlanVO;
+import com.pvsystem.dto.FusionSwitchBatchResultDTO;
 import com.pvsystem.dto.FusionSwitchHistoryVO;
 import com.pvsystem.dto.FusionSwitchResultDTO;
 import com.pvsystem.entity.FusionPlan;
@@ -16,14 +18,21 @@ public interface FusionPlanService {
 
     List<FusionPlan> getFusionPlanList(FusionPlanDTO query);
 
+    /** 含各摄像机标定就绪摘要（方案 A） */
+    List<FusionPlanVO> getFusionPlanViewList(FusionPlanDTO query);
+
     FusionPlan getFusionPlanById(Long id);
+
+    FusionPlanVO getFusionPlanViewById(Long id);
 
     FusionPlan getActivePlan();
 
     /**
-     * 融合配置中「已激活」可供使用的方案列表（enabled 为 null 或 1），含当前全景采用标记 isActive。
+     * 视频融合拼接等模块可选方案：已生效（isActive=1）且未禁用（enabled 为 null 或 1）。
      */
     List<FusionPlan> listActivatedFusionPlans();
+
+    List<FusionPlanVO> listActivatedFusionPlanViews();
 
     boolean isPlanAvailableForFusion(FusionPlan plan);
 
@@ -47,18 +56,36 @@ public interface FusionPlanService {
     void copyFusionPlan(Long id, String newName, String operator);
 
     /**
-     * 设置方案「激活状态」：已激活（可供融合切换使用）或禁用（不参与切换；若原为已采用方案则清除采用标记）。
+     * 设置方案配置「激活状态」：已激活（可执行生效）或禁用（不可生效；若原为已生效则清除 isActive）。
      */
     void setPlanActivationAvailability(Long id, boolean available, String operator);
 
     /**
-     * 融合方案切换（RX-FR2.2）：支持立即 / 平滑；切换历史始终落库。
+     * 融合方案生效（RX-FR2.2）：将目标方案设为已生效，不取消其他已生效方案；历史落库。
      *
-     * @param smoothDurationSeconds 平滑过渡秒数，可选；立即模式忽略
+     * @param smoothDurationSeconds 平滑模式下可选过渡秒数（Demo 示意）；立即模式忽略
      * @param triggerSource         {@link com.pvsystem.constant.FusionSwitchConstants#TRIGGER_MANUAL} 或 API
      */
     FusionSwitchResultDTO switchFusionPlan(Long planId, Integer switchMode, Integer smoothDurationSeconds,
                                            String operator, String triggerSource);
+
+    /**
+     * 批量生效：平滑模式下仅示意一次过渡，再在同一事务内标记全部目标方案。
+     */
+    FusionSwitchBatchResultDTO switchFusionPlansBatch(List<Long> planIds, Integer switchMode,
+                                                      Integer smoothDurationSeconds, String operator,
+                                                      String triggerSource);
+
+    /**
+     * 批量失效：清除 isActive，允许系统中无任何生效方案。
+     */
+    FusionSwitchBatchResultDTO deactivateFusionPlansBatch(List<Long> planIds, String operator,
+                                                          String triggerSource);
+
+    /** 当前所有已生效方案（isActive=1 且未禁用） */
+    List<FusionPlan> listEffectiveFusionPlans();
+
+    List<FusionPlanVO> listEffectiveFusionPlanViews();
 
     List<FusionSwitchHistoryVO> getSwitchHistory();
 

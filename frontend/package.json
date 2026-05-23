@@ -2,6 +2,9 @@
   "name": "pv-system-frontend",
   "version": "2.0.0",
   "private": true,
+  "engines": {
+    "node": "16.20.2"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -16,6 +19,7 @@
     "hls.js": "^1.6.16",
     "pinia": "^2.1.6",
     "socket.io-client": "^4.7.2",
+    "three": "^0.172.0",
     "vue": "^3.3.4",
     "vue-router": "^4.2.4"
   },

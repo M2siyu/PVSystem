@@ -9,6 +9,7 @@ import com.pvsystem.dto.VideoProbeResult;
 import com.pvsystem.entity.VideoDevice;
 import com.pvsystem.repository.VideoDeviceRepository;
 import com.pvsystem.service.RtspPreviewService;
+import com.pvsystem.config.MonitorDemoDeviceSeed;
 import com.pvsystem.service.VideoDeviceService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -344,13 +345,13 @@ public class VideoDeviceServiceImpl implements VideoDeviceService {
     private VideoDevice mapCsvRowToDevice(String[] cols, String[] headerRow) {
         Map<String, Integer> hi = headerIndex(headerRow);
         String name = requireCol(cols, hi, "deviceName", "设备名称");
-        String ip = requireCol(cols, hi, "deviceIp", "ip", "deviceip");
+        String ip = requireCol(cols, hi, "deviceIp", "ip", "deviceip", "ip地址");
         String portStr = requireCol(cols, hi, "devicePort", "port", "端口");
-        String protocol = requireCol(cols, hi, "protocolType", "protocol", "协议");
-        String dtype = getCol(cols, hi, "deviceType", "类型");
+        String protocol = requireCol(cols, hi, "protocolType", "protocol", "协议", "协议类型");
+        String dtype = getCol(cols, hi, "deviceType", "类型", "设备类型");
         String user = getCol(cols, hi, "username", "用户名");
         String pass = getCol(cols, hi, "password", "密码");
-        String path = getCol(cols, hi, "rtspPath", "rtsppath", "路径");
+        String path = getCol(cols, hi, "rtspPath", "rtsppath", "路径", "rtsp路径");
 
         int port;
         try {
@@ -420,6 +421,10 @@ public class VideoDeviceServiceImpl implements VideoDeviceService {
         if (device == null) {
             return false;
         }
+        if (MonitorDemoDeviceSeed.isDemoDevice(device)) {
+            touchDemoDeviceHeartbeat(device);
+            return !"离线".equals(device.getStatus());
+        }
         VideoProbeResult r = rtspPreviewService.probe(device);
         applyProbeToEntity(device, r);
         device.setUpdateTime(LocalDateTime.now());
@@ -446,6 +451,16 @@ public class VideoDeviceServiceImpl implements VideoDeviceService {
     @Override
     public PreviewSessionDTO getPreviewStatus(Long id) {
         return rtspPreviewService.getPreviewStatus(id);
+    }
+
+    /** 演示设备不发起 RTSP 探测，仅刷新在线/降级设备的心跳时间。 */
+    private void touchDemoDeviceHeartbeat(VideoDevice device) {
+        String st = device.getStatus() != null ? device.getStatus() : "离线";
+        if ("在线".equals(st) || "降级".equals(st)) {
+            device.setLastHeartbeatAt(LocalDateTime.now());
+        }
+        device.setUpdateTime(LocalDateTime.now());
+        repository.save(device);
     }
 
     private static void applyProbeToEntity(VideoDevice device, VideoProbeResult r) {

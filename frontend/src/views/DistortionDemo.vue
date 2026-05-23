@@ -25,7 +25,12 @@
             @keydown.enter.prevent="selectDevice(d.id)"
           >
             <div class="cam-name">{{ d.deviceName || '未命名设备' }}</div>
-            <div class="cam-id">ID {{ d.id }}</div>
+            <div class="cam-id">
+              ID {{ d.id }}
+              <el-tag v-if="deviceCalibrationBound[d.id]" size="small" type="success" class="cam-bind-tag">
+                已绑定
+              </el-tag>
+            </div>
           </div>
           <el-empty v-if="!filteredDevices.length" description="暂无设备" :image-size="72" />
         </el-scrollbar>
@@ -50,13 +55,23 @@
             <div class="current-bar">
               当前摄像机：<strong>{{ currentDeviceLabel }}</strong>
             </div>
+            <el-alert
+              v-if="status?.validationStatus === 'NONE'"
+              type="info"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 16px"
+              title="该设备尚未绑定标定参数文件。上传校验通过后将与此设备持久绑定；再次选择本设备时将自动从磁盘加载、校验并展示。"
+            />
             <el-form label-width="140px" class="form-row">
               <el-form-item label="标定参数文件">
                 <el-upload
+                  v-model:file-list="uploadFileList"
                   :auto-upload="false"
                   :limit="1"
                   :disabled="!isAdmin"
                   :on-change="onFileChange"
+                  :on-remove="onFileRemove"
                   :on-exceed="onExceed"
                   accept=".yaml,.yml,.json,.xml,.txt"
                 >
@@ -74,10 +89,10 @@
               </el-form-item>
             </el-form>
             <el-descriptions
-              v-if="showUploadedCalibrationUi"
+              v-if="showBoundCalibrationUi"
               :column="1"
               border
-              title="标定文件与校验"
+              title="已绑定标定文件与校验"
               style="margin-bottom: 16px"
             >
               <el-descriptions-item label="参数校验">
@@ -95,7 +110,7 @@
               </el-descriptions-item>
             </el-descriptions>
             <el-descriptions
-              v-if="showUploadedCalibrationUi && status?.validationStatus === 'VALID' && intrinsicEntries.length"
+              v-if="showBoundCalibrationUi && status?.validationStatus === 'VALID' && intrinsicEntries.length"
               :column="1"
               border
               title="标定参数（库内快照）"
@@ -169,18 +184,26 @@ import {
   startDevicePreview,
   stopDevicePreview
 } from '@/api/videoDevice'
-import { uploadCalibration, getCalibrationStatus } from '@/api/demoProcessing'
+import { sameOriginZlmHlsIfLocalHost } from '@/utils/zlmPlayUrl'
+import {
+  uploadCalibration,
+  unbindCalibration,
+  getCalibrationStatus,
+  getBoundCalibrationDeviceIds
+} from '@/api/demoProcessing'
 import { useAppStore } from '@/store'
 
 const appStore = useAppStore()
 const isAdmin = computed(() => appStore.userInfo?.role === 'admin')
 
 const deviceId = ref(null)
-/** 本会话内在当前设备上成功上传标定后，才展示「标定文件与校验 / 库内快照」并允许预览走 remap */
-const sessionRevealedDeviceId = ref(null)
 const deviceList = ref([])
+/** deviceId -> 是否已持久化绑定标定（用于侧栏标识） */
+const deviceCalibrationBound = ref({})
 const deviceFilter = ref('')
 const file = ref(null)
+/** 与 el-upload 同步；已绑定项无 raw，删除时触发解除绑定 */
+const uploadFileList = ref([])
 const status = ref(null)
 const previewVideoRef = ref(null)
 /** 与视频采集单画面预览一致：无原生控件；时间与 video / hls.playingDate 同步 */
@@ -188,12 +211,16 @@ const previewSingleTimeText = ref('00:00')
 const previewSingleIsPlaying = ref(false)
 let distortionHls = null
 let lastPreviewDeviceId = null
+/** 当前预览是否启用畸变 remap；用于检测解除绑定后需强制重启为原始流 */
+let previewRemapActive = null
 let singlePlaybackRafId = null
 
 const pickPlaylistFromPreviewRes = (res, id) => {
   const d = res?.data
   if (!d) return `/media/hls/device-${id}/index.m3u8`
-  if (d.hlsUrl && String(d.hlsUrl).startsWith('http')) return d.hlsUrl
+  if (d.hlsUrl && String(d.hlsUrl).startsWith('http')) {
+    return sameOriginZlmHlsIfLocalHost(String(d.hlsUrl))
+  }
   const key = d.streamKey || `device-${id}`
   return `/media/hls/${key}/index.m3u8`
 }
@@ -213,19 +240,19 @@ const currentDeviceLabel = computed(() => {
   return `${d.deviceName || '设备'} (ID ${d.id})`
 })
 
-const showUploadedCalibrationUi = computed(
-  () =>
-    deviceId.value != null &&
-    sessionRevealedDeviceId.value === deviceId.value &&
-    status.value &&
-    status.value.validationStatus !== 'NONE'
+const showBoundCalibrationUi = computed(
+  () => deviceId.value != null && status.value && status.value.validationStatus !== 'NONE'
 )
 
 const previewUsesRemap = computed(
   () =>
-    sessionRevealedDeviceId.value === deviceId.value &&
+    deviceId.value != null &&
     status.value?.validationStatus === 'VALID' &&
-    status.value?.geometricCorrectionActive
+    status.value?.geometricCorrectionActive === true
+)
+
+const hasValidBoundCalibration = computed(
+  () => status.value?.validationStatus === 'VALID' && status.value?.geometricCorrectionActive === true
 )
 
 const fusionPageTo = computed(() => ({
@@ -236,7 +263,7 @@ const fusionPageTo = computed(() => ({
 const previewTitle = computed(() => {
   if (!deviceId.value) return '实时监控（与视频采集单页预览同源）'
   if (previewUsesRemap.value) {
-    return '实时监控（已按本页上传的标定参数做几何校正；与视频采集单页预览同源 API）'
+    return '实时监控（已按该设备绑定的标定参数做几何校正；与视频采集单页预览同源 API）'
   }
   return '实时监控（与视频采集单页预览同源 API）'
 })
@@ -388,14 +415,46 @@ const attachDistortionHls = (videoEl, playlistSrc) => {
     destroyDistortionHls()
   }
   if (Hls.isSupported()) {
-    const hls = new Hls({ enableWorker: true, lowLatencyMode: true })
+    const hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      liveSyncDurationCount: 3,
+      liveMaxLatencyDurationCount: 16,
+      maxBufferLength: 32,
+      maxMaxBufferLength: 38,
+      maxBufferHole: 1.2,
+      fragLoadingTimeOut: 30000,
+      manifestLoadingTimeOut: 20000,
+      maxLoadingDelay: 4
+    })
     distortionHls = hls
     hls.loadSource(playlistSrc)
     hls.attachMedia(videoEl)
+    let recoverAttempts = 0
+    const maxRecover = 10
     hls.on(Hls.Events.ERROR, (_, data) => {
-      if (data.fatal) {
-        onFatal('播放失败：' + (data.type || '') + ' ' + (data.details || ''))
+      if (!data.fatal) return
+      if (recoverAttempts < maxRecover) {
+        if (data.type === 'networkError') {
+          recoverAttempts++
+          try {
+            hls.startLoad()
+            return
+          } catch (e) {
+            /* fall through */
+          }
+        }
+        if (data.type === 'mediaError') {
+          recoverAttempts++
+          try {
+            hls.recoverMediaError()
+            return
+          } catch (e) {
+            /* fall through */
+          }
+        }
       }
+      onFatal('播放失败：' + (data.type || '') + ' ' + (data.details || ''))
     })
   } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
     videoEl.src = playlistSrc
@@ -414,12 +473,41 @@ const cleanupPreview = async () => {
     }
     lastPreviewDeviceId = null
   }
+  previewRemapActive = null
+}
+
+const applyUnboundStatusLocally = () => {
+  if (!deviceId.value) return
+  status.value = {
+    deviceId: deviceId.value,
+    validationStatus: 'NONE',
+    geometricCorrectionActive: false,
+    intrinsicParameters: {},
+    intrinsicSnapshotValidationOk: null,
+    intrinsicSnapshotValidationMessage: '未绑定标定参数文件',
+    fileName: null,
+    sizeBytes: null,
+    uploadedAt: null,
+    validationMessage: null
+  }
+  uploadFileList.value = []
+  const next = { ...deviceCalibrationBound.value }
+  delete next[deviceId.value]
+  deviceCalibrationBound.value = next
 }
 
 /** 选机后始终启动本路预览：无有效标定为原始 HLS，有有效标定则由后端在链路中插入 remap（与视频采集页同源 API） */
 const syncCorrectedPreview = async () => {
   const id = deviceId.value
-  if (lastPreviewDeviceId != null && lastPreviewDeviceId !== id) {
+  const disableRemap = !hasValidBoundCalibration.value
+  const remapActive = !disableRemap
+  const remapModeChanged =
+    previewRemapActive !== null && previewRemapActive !== remapActive
+  const mustStopExisting =
+    lastPreviewDeviceId != null &&
+    (lastPreviewDeviceId !== id || (lastPreviewDeviceId === id && remapModeChanged))
+
+  if (mustStopExisting) {
     try {
       await stopDevicePreview(lastPreviewDeviceId)
     } catch (_) {
@@ -430,11 +518,13 @@ const syncCorrectedPreview = async () => {
   destroyDistortionHls()
   if (!id) return
   try {
-    const disableRemap = sessionRevealedDeviceId.value !== id
     const startRes = await startDevicePreview(id, { disableDistortionRemap: disableRemap })
     const rel = pickPlaylistFromPreviewRes(startRes, id)
-    const playlist = resolvePlaylistUrl(rel)
+    const base = resolvePlaylistUrl(rel)
+    const sep = base.includes('?') ? '&' : '?'
+    const playlist = `${base}${sep}_=${Date.now()}`
     lastPreviewDeviceId = id
+    previewRemapActive = remapActive
     await nextTick()
     const el = previewVideoRef.value
     if (!el) return
@@ -445,7 +535,22 @@ const syncCorrectedPreview = async () => {
     await nextTick()
     syncSinglePlaybackClockFromVideo()
   } catch (e) {
+    previewRemapActive = null
     console.warn('预览启动失败（请检查 RTSP 与 FFmpeg）', e)
+  }
+}
+
+const loadBoundDeviceMap = async () => {
+  try {
+    const res = await getBoundCalibrationDeviceIds()
+    const ids = res.data || []
+    const map = {}
+    for (const id of ids) {
+      map[id] = true
+    }
+    deviceCalibrationBound.value = map
+  } catch {
+    deviceCalibrationBound.value = {}
   }
 }
 
@@ -453,6 +558,7 @@ const loadDevices = async () => {
   try {
     const res = await getDeviceList({})
     deviceList.value = res.data || []
+    await loadBoundDeviceMap()
   } catch (e) {
     console.error(e)
   }
@@ -462,27 +568,57 @@ const loadStatus = async () => {
   if (!deviceId.value) {
     await cleanupPreview()
     status.value = null
+    uploadFileList.value = []
     return
   }
   try {
     const res = await getCalibrationStatus(deviceId.value)
     status.value = res.data || {}
+    if (status.value?.validationStatus && status.value.validationStatus !== 'NONE') {
+      deviceCalibrationBound.value = {
+        ...deviceCalibrationBound.value,
+        [deviceId.value]: true
+      }
+    } else {
+      const next = { ...deviceCalibrationBound.value }
+      delete next[deviceId.value]
+      deviceCalibrationBound.value = next
+    }
+    syncUploadFileListFromStatus()
     await syncCorrectedPreview()
   } catch {
     status.value = null
+    uploadFileList.value = []
     await cleanupPreview()
   }
+}
+
+const syncUploadFileListFromStatus = () => {
+  if (!deviceId.value || !status.value || status.value.validationStatus === 'NONE') {
+    uploadFileList.value = []
+    return
+  }
+  const name = status.value.fileName
+  if (!name) {
+    uploadFileList.value = []
+    return
+  }
+  uploadFileList.value = [
+    {
+      name,
+      status: 'success',
+      uid: Number(`1${deviceId.value}`)
+    }
+  ]
 }
 
 const selectDevice = (id) => {
   deviceId.value = id
 }
 
-watch(deviceId, (newId, oldId) => {
+watch(deviceId, () => {
   file.value = null
-  if (newId !== oldId) {
-    sessionRevealedDeviceId.value = null
-  }
+  uploadFileList.value = []
   loadStatus()
 })
 
@@ -494,6 +630,41 @@ const onExceed = () => {
   ElMessage.warning('请先移除已选文件')
 }
 
+const onFileRemove = async (uploadFile) => {
+  file.value = null
+  if (uploadFile?.raw) {
+    return
+  }
+  if (!isAdmin.value) {
+    ElMessage.warning('仅管理员可解除标定绑定')
+    syncUploadFileListFromStatus()
+    return
+  }
+  if (!deviceId.value || status.value?.validationStatus === 'NONE') {
+    return
+  }
+  try {
+    await unbindCalibration(deviceId.value)
+    ElMessage.success('已解除标定参数文件与当前设备的绑定；实时监控已恢复为未校正画面')
+    applyUnboundStatusLocally()
+    await loadBoundDeviceMap()
+    await cleanupPreview()
+    await syncCorrectedPreview()
+    try {
+      const res = await getCalibrationStatus(deviceId.value)
+      if (res.data) {
+        status.value = res.data
+      }
+      syncUploadFileListFromStatus()
+    } catch {
+      /* 本地已置为未绑定，预览已按原始流重启 */
+    }
+  } catch {
+    syncUploadFileListFromStatus()
+    await loadStatus()
+  }
+}
+
 const doUpload = async () => {
   if (!isAdmin.value) {
     ElMessage.warning('仅管理员可上传标定文件')
@@ -502,9 +673,9 @@ const doUpload = async () => {
   if (!deviceId.value || !file.value) return
   try {
     await uploadCalibration(deviceId.value, file.value)
-    sessionRevealedDeviceId.value = deviceId.value
-    ElMessage.success('校验通过并已持久化；已显示本路标定信息并按参数校正预览')
+    ElMessage.success('校验通过并已绑定到当前设备；已显示标定信息并按参数校正预览')
     file.value = null
+    await loadBoundDeviceMap()
     await loadStatus()
   } catch {
     /* 拦截器已提示 */
@@ -528,37 +699,37 @@ onUnmounted(async () => {
 }
 .rx-fr12-layout {
   height: 100%;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
-  border: 1px solid rgba(64, 158, 255, 0.2);
-  background: #0d1a2d;
+  border: 1px solid rgba(0, 180, 224, 0.15);
+  background: #020a18;
 }
 .cam-aside {
-  background: #0a1628;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  background: #020a18;
+  border-right: 1px solid rgba(0, 180, 224, 0.1);
   display: flex;
   flex-direction: column;
   padding: 0;
 }
 .aside-head {
   padding: 14px 16px 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(0, 180, 224, 0.1);
 }
 .aside-title {
   display: block;
-  color: #e0e6ed;
+  color: #c8d4e8;
   font-weight: 600;
   font-size: 14px;
 }
 .aside-sub {
   font-size: 11px;
-  color: #64748b;
+  color: rgba(0, 180, 224, 0.5);
 }
 .aside-filter {
   padding: 10px 12px 0;
 }
 .aside-filter :deep(.el-input__wrapper) {
-  background: rgba(0, 0, 0, 0.25);
+  background: rgba(0, 0, 0, 0.3);
 }
 .aside-scroll {
   flex: 1;
@@ -570,29 +741,37 @@ onUnmounted(async () => {
   border-radius: 6px;
   cursor: pointer;
   border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.03);
-  transition: background 0.15s, border-color 0.15s;
+  background: rgba(0, 180, 224, 0.04);
+  transition: all 0.2s;
 }
 .cam-item:hover {
-  background: rgba(64, 158, 255, 0.12);
+  background: rgba(0, 180, 224, 0.12);
+  border-color: rgba(0, 180, 224, 0.2);
 }
 .cam-item.active {
-  border-color: #409eff;
-  background: rgba(64, 158, 255, 0.18);
+  border-color: #00b4e0;
+  background: rgba(0, 180, 224, 0.15);
 }
 .cam-name {
-  color: #e0e6ed;
+  color: #c8d4e8;
   font-size: 13px;
   line-height: 1.35;
 }
 .cam-id {
-  color: #8b9dc3;
+  color: rgba(200, 212, 232, 0.5);
   font-size: 12px;
   margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cam-bind-tag {
+  vertical-align: middle;
 }
 .cam-main {
   padding: 0;
-  background: #0a1628;
+  background: #050b14;
   min-width: 0;
 }
 .cam-main :deep(.el-card) {
@@ -607,19 +786,19 @@ onUnmounted(async () => {
 .current-bar {
   margin-bottom: 16px;
   padding: 10px 14px;
-  background: rgba(64, 158, 255, 0.08);
+  background: rgba(0, 180, 224, 0.08);
   border-radius: 6px;
-  color: #94a3b8;
+  color: rgba(200, 212, 232, 0.7);
   font-size: 13px;
 }
 .current-bar strong {
-  color: #e0e6ed;
+  color: #c8d4e8;
 }
 .form-row {
   max-width: 760px;
 }
 .sub {
-  color: #94a3b8;
+  color: rgba(200, 212, 232, 0.5);
   font-size: 12px;
 }
 .distortion-preview-block {
@@ -627,20 +806,19 @@ onUnmounted(async () => {
   padding: 12px;
   background: rgba(0, 0, 0, 0.2);
   border-radius: 8px;
-  border: 1px solid rgba(64, 158, 255, 0.15);
+  border: 1px solid rgba(0, 180, 224, 0.12);
 }
 .preview-hd {
-  color: #94a3b8;
+  color: rgba(200, 212, 232, 0.7);
   font-size: 13px;
   margin-bottom: 8px;
 }
-/* 与视频采集与管理 — 单画面预览一致 */
 .preview-single-inner {
   position: relative;
   max-width: 960px;
   border-radius: 8px;
   overflow: hidden;
-  background: #000;
+  background: #030a12;
 }
 .preview-single-timebar {
   position: absolute;
@@ -648,7 +826,7 @@ onUnmounted(async () => {
   bottom: 0;
   right: auto;
   padding: 10px 12px 12px 12px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), transparent);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), transparent);
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -664,7 +842,7 @@ onUnmounted(async () => {
   font-size: 15px;
   color: #fff;
   letter-spacing: 0.04em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 .preview-video-no-controls {
   cursor: default;
@@ -673,13 +851,13 @@ onUnmounted(async () => {
 .preview-video {
   width: 100%;
   max-height: 480px;
-  background: #000;
+  background: #030a12;
   border-radius: 8px;
 }
 .fusion-nav-line {
   margin-top: 10px;
   font-size: 13px;
-  color: #8b9dc3;
+  color: rgba(200, 212, 232, 0.5);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -687,10 +865,10 @@ onUnmounted(async () => {
 }
 .fusion-nav-hint {
   font-size: 12px;
-  color: #64748b;
+  color: rgba(200, 212, 232, 0.35);
 }
 .fusion-link {
-  color: #409eff;
+  color: #00e5ff;
   font-weight: 500;
 }
 </style>

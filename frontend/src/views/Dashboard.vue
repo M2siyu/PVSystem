@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
 .dashboard {
   position: relative;
   z-index: 0;
-  color: #e0e6ed;
+  color: #c8d4e8;
 }
 
 .stat-row, .chart-row, .table-row {
@@ -237,13 +237,20 @@ onBeforeUnmount(() => {
 }
 
 .stat-card {
-  background: linear-gradient(135deg, #1a2a4a 0%, #0d1a2d 100%);
-  border-radius: 8px;
+  background: linear-gradient(135deg, #081424 0%, #040d18 100%);
+  border-radius: 10px;
   padding: 20px;
   display: flex;
   align-items: center;
   gap: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(0, 180, 224, 0.15);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  transition: all 0.3s;
+}
+
+.stat-card:hover {
+  border-color: rgba(0, 180, 224, 0.3);
+  box-shadow: 0 6px 20px rgba(0, 180, 224, 0.1);
 }
 
 .stat-icon {
@@ -268,14 +275,16 @@ onBeforeUnmount(() => {
 }
 
 .stat-label {
-  font-size: 14px;
-  color: #8b9dc3;
+  font-size: 13px;
+  color: rgba(200, 212, 232, 0.6);
   margin-top: 4px;
 }
 
 .chart-card {
-  background-color: #0d1a2d;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(8, 20, 36, 0.8);
+  border: 1px solid rgba(0, 180, 224, 0.12);
+  border-radius: 10px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
 .chart-container {

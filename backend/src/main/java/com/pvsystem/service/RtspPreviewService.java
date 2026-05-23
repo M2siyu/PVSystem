@@ -14,7 +14,7 @@ public interface RtspPreviewService {
     VideoProbeResult probe(VideoDevice device);
 
     /**
-     * @param disableDistortionRemap 为 true 时不应用 RX-FR1.2 畸变 remap（仅原始/转码 HLS），用于畸变页「切换设备后须本会话重新上传」的预览。
+     * @param disableDistortionRemap 为 true 时不应用 RX-FR1.2 畸变 remap（仅原始/转码 HLS），用于该设备无有效绑定标定时的预览。
      */
     PreviewSessionDTO startHlsPreview(VideoDevice device, boolean disableDistortionRemap);
 
