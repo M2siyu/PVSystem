@@ -1,0 +1,101 @@
+name: pvsystem
+
+# 全景视频系统：Redis + ZLMediaKit + Spring Boot + Vue/Nginx
+#
+# 内网离线部署（ARM64：offline-images 内 4 个 tar + manifest.json）：
+#   有网 Windows 导出：.\scripts\export-arm64-offline.ps1
+#   拷至内网 ARM 机：offline-images/（redis、zlm、backend、frontend）、docker-compose.yml、scripts/load-arm64-offline.sh
+#   内网不含 pvsystem-bisheng-jdk11-11.tar（毕昇 JDK 已打入 backend 镜像）
+#   内网启动：./scripts/load-arm64-offline.sh
+#             export PV_LAN_HOST=192.168.x.x
+#             docker compose up -d --no-build --pull never
+#   勿在内网执行 docker compose up -d 或 up --build（会拉 Hub / 触发 Maven·npm 构建）。
+#
+# 有网全栈构建（仓库根目录；backend/Dockerfile 内含毕昇 JDK 11 多阶段构建）：
+#   docker compose up -d --build
+#   首次会编译 Maven 与 npm，耗时较长属正常。
+#   Hub 超时时：Docker Engine 配置 registry-mirrors，或导出前设置 PV_REDIS_IMAGE / PV_ZLM_IMAGE 指向可拉镜像。
+#
+# 本机开发（IDEA + npm dev，仅 Redis+ZLM，须 amd64 镜像勿用 ARM 离线包标签）：
+#   scripts\dev-docker-deps.bat（推荐，拉取 linux/amd64 并启动 redis + zlm）
+#   或 docker compose -f docker-compose.yml up -d redis zlm（须本机已有 amd64 的 redis/zlm 镜像）
+# 导出 ARM 离线包后若误拉了 arm64 的 redis/zlm，请重新执行 dev-docker-deps.bat。
+#
+# 访问：前端 http://localhost:8888（默认，见 PV_FRONTEND_HOST_PORT）；后端 http://localhost:8088
+# ZLM HTTP http://localhost:18080
+# 宿主机端口冲突：PV_FRONTEND_HOST_PORT / PV_BACKEND_HOST_PORT / PV_ZLM_RTMP_HOST_PORT
+# 局域网其它电脑：PV_LAN_HOST，或 PV_PUBLIC_BASE_URL、PV_ZLM_HTTP_BASE、PV_ZLM_RTSP_BASE（与浏览器可达地址一致）
+# 说明：默认 H2 内存库，容器重建后库内业务数据会清空；标定与 HLS 见下方 volumes。
+services:
+  redis:
+    image: ${PV_REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  zlm:
+    image: ${PV_ZLM_IMAGE:-zlmediakit/zlmediakit:master}
+    restart: unless-stopped
+    ports:
+      # 容器内仍为 1935；后端推流用 rtmp://zlm:1935，不受宿主机映射影响
+      - "${PV_ZLM_RTMP_HOST_PORT:-19355}:1935"
+      - "554:554"
+      - "18080:80"
+    # WebRTC/UDP 等可按 ZLM 文档追加端口映射
+
+  backend:
+    image: pvsystem/backend:offline
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      zlm:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/api/v1/stream/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 120s
+    ports:
+      # 容器内仍为 8080；前端 Nginx 经 Docker 网络访问 backend:8080，与宿主机映射无关
+      - "${PV_BACKEND_HOST_PORT:-8088}:8080"
+    # PV_LAN_HOST：局域网访问时设为宿主机内网 IP；其余变量仅在需要单独覆盖时于宿主机 export 后再 compose
+    environment:
+      - PV_LAN_HOST=${PV_LAN_HOST:-localhost}
+      - PV_PUBLIC_BASE_URL
+      - PV_ZLM_HTTP_BASE
+      - PV_ZLM_RTSP_BASE
+      # 容器内 FFmpeg（Oracle EPEL /usr/bin，ARM64 与毕昇同架构）；勿用 Alpine 拷贝路径
+      - PV_FFMPEG_PATH=/usr/bin/ffmpeg
+      - PV_FFPROBE_PATH=/usr/bin/ffprobe
+    volumes:
+      - pv-hls:/data/hls
+      - pv-calibration:/data/calibration
+
+  frontend:
+    image: pvsystem/frontend:offline
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      # 容器内 Nginx 仍为 80；浏览器访问宿主机映射端口（默认 8888）
+      - "${PV_FRONTEND_HOST_PORT:-8888}:80"
+
+volumes:
+  redis-data:
+  pv-hls:
+  pv-calibration:

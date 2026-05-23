@@ -1,0 +1,35 @@
+# Docker / docker-compose 默认覆盖（spring.profiles.active=docker）
+# 浏览器访问入口为 Nginx 80 时，启动前可设置环境变量：
+#   PV_LAN_HOST          宿主机内网 IP 或域名（推荐）：未单独指定下列变量时，用于拼 http://<host>:18080、
+#                        以及由本机 HTTP 根推导的 rtsp://<host>:554，供局域网其他电脑拉 ZLM 流。
+#   PV_PUBLIC_BASE_URL   例 http://192.168.1.10（与前端同源，用于本系统 HLS 等拼接 URL）
+#   PV_ZLM_HTTP_BASE     例 http://192.168.1.10:18080（ZLM HTTP 播放根，需与 compose 映射端口一致）
+#   PV_ZLM_RTSP_BASE     例 rtsp://192.168.1.10:554（可选；不设则按 http-play-base-url 的主机 + 554）
+spring:
+  config:
+    activate:
+      on-profile: docker
+  redis:
+    host: redis
+    port: 6379
+
+pv:
+  demo:
+    calibration-dir: /data/calibration
+  video:
+    # 镜像内 FFmpeg（Oracle EPEL，与毕昇同架构 glibc）；覆盖误打入 JAR 的 application-local.yml
+    ffmpeg-path: /usr/bin/ffmpeg
+    ffprobe-path: /usr/bin/ffprobe
+    hls-output-dir: /data/hls
+    public-base-url: ${PV_PUBLIC_BASE_URL:http://${PV_LAN_HOST:localhost}}
+    media-server:
+      enabled: true
+      rtmp-publish-url: rtmp://zlm:1935/live
+      # 返回给浏览器 / 外网的 ZLM HTTP 根（默认同宿主机映射 18080；局域网请设 PV_LAN_HOST 或 PV_ZLM_HTTP_BASE）
+      http-play-base-url: ${PV_ZLM_HTTP_BASE:http://${PV_LAN_HOST:localhost}:18080}
+      # 仅后端容器内轮询 HLS 用，须能直连 ZLM 服务（compose 服务名 + 容器内 80 端口）
+      http-play-poll-base-url: http://zlm
+      # 不设则走代码：由 http-play-base-url 解析主机 + 554（与 PV_LAN_HOST / PV_ZLM_HTTP_BASE 一致）
+      rtsp-play-base-url: ${PV_ZLM_RTSP_BASE:}
+      # 容器内自动解析网卡常为 Docker 网桥 IP，局域网访问请用 PV_LAN_HOST，勿依赖此项
+      auto-resolve-lan-play-host: false

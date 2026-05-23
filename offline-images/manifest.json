@@ -1,0 +1,29 @@
+{
+    "offlineDeploy":  "load images then: docker compose up -d --no-build --pull never",
+    "exportedAt":  "2026-05-23T13:59:57.8053347+08:00",
+    "images":  [
+                   {
+                       "platform":  "linux/arm64",
+                       "file":  "redis-7-alpine.tar",
+                       "image":  "redis:7-alpine"
+                   },
+                   {
+                       "platform":  "linux/arm64",
+                       "file":  "zlmediakit-master.tar",
+                       "image":  "zlmediakit/zlmediakit:master"
+                   },
+                   {
+                       "platform":  "linux/arm64",
+                       "file":  "pvsystem-backend-offline.tar",
+                       "image":  "pvsystem/backend:offline"
+                   },
+                   {
+                       "platform":  "linux/arm64",
+                       "file":  "pvsystem-frontend-offline.tar",
+                       "image":  "pvsystem/frontend:offline"
+                   }
+               ],
+    "packageTarCount":  4,
+    "platform":  "linux/arm64",
+    "backendDockerfile":  "backend/Dockerfile (bisheng-base + build + runtime stages)"
+}

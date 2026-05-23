@@ -1,0 +1,7 @@
+target/
+logs/
+.mvn/
+*.iml
+.idea/
+# 本机 Windows FFmpeg 路径，勿打进镜像
+src/main/resources/application-local.yml
